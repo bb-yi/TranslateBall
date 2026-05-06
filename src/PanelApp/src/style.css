@@ -56,6 +56,7 @@ button {
 }
 
 .topbar {
+  flex: 0 0 auto;
   min-height: 38px;
   display: flex;
   align-items: center;
@@ -171,6 +172,7 @@ button {
 
 .runtimeBanner,
 .modelBanner {
+  flex: 0 0 auto;
   min-height: 42px;
   display: flex;
   align-items: center;
@@ -208,6 +210,7 @@ button {
 }
 
 .progressTrack {
+  flex: 0 0 auto;
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
@@ -485,6 +488,20 @@ textarea::placeholder {
 }
 
 @media (max-width: 520px) {
+  .shell {
+    padding: 8px 10px 10px;
+    gap: 6px;
+  }
+
+  .topbar {
+    min-height: 0;
+    align-items: flex-start;
+  }
+
+  .brand {
+    min-height: 28px;
+  }
+
   .brand strong {
     font-size: 13px;
   }
@@ -507,9 +524,110 @@ textarea::placeholder {
 
   .workspace {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .editorPane {
+    gap: 4px;
+    padding: 7px;
+    border-radius: 14px;
+  }
+
+  .paneHeader {
+    height: 24px;
+  }
+
+  .paneHeader strong {
+    font-size: 13px;
+  }
+
+  .copyButton {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
   }
 
   .editorSurface {
-    min-height: min(var(--editor-target-height), max(96px, calc((100vh - 118px) / 2)));
+    min-height: 0;
+  }
+}
+
+@media (max-width: 520px) and (max-height: 300px) {
+  .shell {
+    padding: 6px 9px 8px;
+    gap: 5px;
+  }
+
+  .topbar {
+    gap: 4px;
+  }
+
+  .brand {
+    min-width: 96px;
+  }
+
+  .brandMark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .brand strong {
+    font-size: 12px;
+  }
+
+  .toolbar {
+    gap: 3px;
+  }
+
+  .languageSelect select {
+    width: 84px;
+    height: 26px;
+    padding: 0 20px 0 8px;
+    border-radius: 9px;
+    font-size: 13px;
+  }
+
+  .languageSelect svg {
+    right: 7px;
+  }
+
+  .iconButton,
+  .statusPulse {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .workspace {
+    gap: 5px;
+  }
+
+  .editorPane {
+    gap: 3px;
+    padding: 6px;
+    border-radius: 12px;
+  }
+
+  .paneHeader {
+    height: 20px;
+  }
+
+  .paneHeader strong {
+    font-size: 12px;
+  }
+
+  .copyButton {
+    width: 20px;
+    height: 20px;
+    border-radius: 7px;
+  }
+
+  textarea,
+  .textMirror {
+    padding: 7px 9px;
+    font-size: 13px;
+    line-height: 1.4;
   }
 }
