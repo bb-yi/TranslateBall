@@ -14,19 +14,14 @@
         Background="Transparent"
         ShowInTaskbar="False"
         Topmost="False">
-    <Border CornerRadius="20"
-            BorderThickness="1"
-            BorderBrush="#2EFFFFFF"
-            Background="#E7F5F6F2"
+    <Border Margin="2"
+            CornerRadius="18"
+            BorderThickness="0"
+            BorderBrush="Transparent"
+            Background="#F0F7F9F6"
             SnapsToDevicePixels="True">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="32"
-                              ShadowDepth="0"
-                              Color="#6B163238"
-                              Opacity="0.42" />
-        </Border.Effect>
-
-        <Grid Margin="1">
+        <Grid Margin="0"
+              ClipToBounds="True">
             <wv2:WebView2 x:Name="Browser"
                           DefaultBackgroundColor="Transparent" />
         </Grid>

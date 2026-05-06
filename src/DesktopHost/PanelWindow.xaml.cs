@@ -20,6 +20,7 @@ public partial class PanelWindow : Window
     private TaskCompletionSource<bool>? _navigationCompletion;
     private TaskCompletionSource<bool>? _bootstrapCompletion;
     private LanguageState? _lastLanguageState;
+    private const double PanelCornerRadius = 20;
 
     public event EventHandler? SizePresetChanged;
 
@@ -34,8 +35,11 @@ public partial class PanelWindow : Window
         Loaded += async (_, _) =>
         {
             WritePanelTrace("loaded");
+            WindowRegionHelper.ApplyRoundedRegion(this, PanelCornerRadius);
             await EnsureWebViewReadyAsync();
         };
+        SizeChanged += (_, _) => WindowRegionHelper.ApplyRoundedRegion(this, PanelCornerRadius);
+        Deactivated += HandlePanelDeactivated;
     }
 
     public bool PanelPinned => _settingsService.Current.PanelPinned;
@@ -173,9 +177,21 @@ public partial class PanelWindow : Window
             result.HighlightVerified = highlightVerified;
             result.Steps.Add("word-highlight-verified");
 
-            var visibleAfterDeactivation = await VerifyExternalClickDoesNotHideAsync(cancellationToken);
-            result.VisibleAfterExternalClick = visibleAfterDeactivation;
-            result.Steps.Add("external-click-does-not-hide");
+            result.HiddenAfterExternalClickWhenUnpinned = await VerifyExternalClickHidesWhenUnpinnedAsync(cancellationToken);
+            if (!result.HiddenAfterExternalClickWhenUnpinned)
+            {
+                throw new InvalidOperationException("Unpinned panel stayed visible after an external click.");
+            }
+            result.Steps.Add("external-click-hides-unpinned");
+
+            result.VisibleAfterExternalClickWhenPinned = await VerifyExternalClickKeepsPinnedPanelAsync(cancellationToken);
+            if (!result.VisibleAfterExternalClickWhenPinned)
+            {
+                throw new InvalidOperationException("Pinned panel hid after an external click.");
+            }
+            result.Steps.Add("external-click-keeps-pinned");
+            Show();
+            Activate();
 
             result.EditorAutoGrowVerified = await VerifyEditorAutoGrowAsync(result, cancellationToken);
             if (!result.EditorAutoGrowVerified)
@@ -262,6 +278,17 @@ public partial class PanelWindow : Window
     {
         _sidecarClient.SidecarEventReceived -= HandleSidecarEventReceived;
         base.OnClosed(e);
+    }
+
+    private void HandlePanelDeactivated(object? sender, EventArgs e)
+    {
+        if (_settingsService.Current.PanelPinned)
+        {
+            Topmost = true;
+            return;
+        }
+
+        Hide();
     }
 
     private async Task EnsureWebViewReadyAsync()
@@ -808,7 +835,28 @@ public partial class PanelWindow : Window
         return true;
     }
 
-    private async Task<bool> VerifyExternalClickDoesNotHideAsync(CancellationToken cancellationToken)
+    private async Task<bool> VerifyExternalClickHidesWhenUnpinnedAsync(CancellationToken cancellationToken)
+    {
+        SetPanelPinned(false);
+        Show();
+        Activate();
+        await ActivateExternalProbeAsync(cancellationToken);
+        return !IsVisible;
+    }
+
+    private async Task<bool> VerifyExternalClickKeepsPinnedPanelAsync(CancellationToken cancellationToken)
+    {
+        SetPanelPinned(true);
+        Show();
+        Activate();
+        await ActivateExternalProbeAsync(cancellationToken);
+        var visibleAndTopmost = IsVisible && Topmost;
+        SetPanelPinned(false);
+        Activate();
+        return visibleAndTopmost;
+    }
+
+    private async Task ActivateExternalProbeAsync(CancellationToken cancellationToken)
     {
         Window? probe = null;
         try
@@ -827,12 +875,10 @@ public partial class PanelWindow : Window
             probe.Show();
             probe.Activate();
             await Task.Delay(250, cancellationToken);
-            return IsVisible;
         }
         finally
         {
             probe?.Close();
-            Activate();
         }
     }
 
@@ -1222,6 +1268,8 @@ public sealed class PanelSelfTestResult
     public double PanelWidthAfterCompact { get; set; }
     public double PanelHeightAfterCompact { get; set; }
     public bool VisibleAfterExternalClick { get; set; }
+    public bool HiddenAfterExternalClickWhenUnpinned { get; set; }
+    public bool VisibleAfterExternalClickWhenPinned { get; set; }
     public bool PanelMovedByHostMessage { get; set; }
     public bool PanelResizedByHostMessage { get; set; }
     public bool SmallResizeAccepted { get; set; }

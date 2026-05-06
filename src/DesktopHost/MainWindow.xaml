@@ -12,11 +12,14 @@
         ShowInTaskbar="False"
         ShowActivated="True"
         Topmost="True">
-    <Grid MouseLeftButtonDown="HandleSurfaceMouseLeftButtonDown">
+    <Grid Margin="0"
+          ClipToBounds="True"
+          MouseLeftButtonDown="HandleSurfaceMouseLeftButtonDown">
         <Border x:Name="OrbBorder"
-                CornerRadius="38"
-                BorderThickness="1.2"
-                BorderBrush="#66FFFFFF">
+                Margin="2.5"
+                CornerRadius="28"
+                BorderThickness="0"
+                BorderBrush="Transparent">
             <Border.Background>
                 <RadialGradientBrush Center="0.32,0.28" RadiusX="0.86" RadiusY="0.86">
                     <GradientStop Color="#FFFDFFFE" Offset="0" />
@@ -25,16 +28,9 @@
                     <GradientStop Color="#FF1B3035" Offset="1" />
                 </RadialGradientBrush>
             </Border.Background>
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="28"
-                                  ShadowDepth="0"
-                                  Color="#5D19A7B8"
-                                  Opacity="0.8" />
-            </Border.Effect>
-
             <Grid>
-                <Ellipse Margin="7"
-                         Stroke="#28FFFFFF"
+                <Ellipse Margin="6"
+                         Stroke="#18FFFFFF"
                          StrokeThickness="1">
                     <Ellipse.Fill>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">

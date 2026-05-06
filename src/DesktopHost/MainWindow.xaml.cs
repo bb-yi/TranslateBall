@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using DesktopHost.Services;
 
 namespace DesktopHost;
 
@@ -12,32 +12,31 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Loaded += (_, _) => PositionInitialWindow();
+        Loaded += (_, _) =>
+        {
+            WindowRegionHelper.ApplyEllipseRegion(this);
+            PositionInitialWindow();
+        };
+        SizeChanged += (_, _) => WindowRegionHelper.ApplyEllipseRegion(this);
     }
 
     public void SetPanelOpen(bool isOpen)
     {
-        if (OrbBorder.Effect is DropShadowEffect effect)
-        {
-            effect.BlurRadius = isOpen ? 36 : 28;
-            effect.Opacity = isOpen ? 1.0 : 0.8;
-        }
-
         OrbBorder.BorderBrush = isOpen
-            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 255, 255, 255))
-            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(102, 255, 255, 255));
+            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(70, 255, 255, 255))
+            : System.Windows.Media.Brushes.Transparent;
+        OrbBorder.BorderThickness = isOpen
+            ? new Thickness(1)
+            : new Thickness(0);
     }
 
     public void ApplyBallSize(double size)
     {
         Width = size;
         Height = size;
-        OrbBorder.CornerRadius = new CornerRadius(size / 2);
-
-        if (OrbBorder.Effect is DropShadowEffect effect)
-        {
-            effect.BlurRadius = Math.Max(20, size * 0.38);
-        }
+        OrbBorder.Margin = new Thickness(Math.Max(2, size * 0.045));
+        OrbBorder.CornerRadius = new CornerRadius(Math.Max(1, (size - (OrbBorder.Margin.Left * 2)) / 2));
+        WindowRegionHelper.ApplyEllipseRegion(this);
 
         SnapToEdge();
     }

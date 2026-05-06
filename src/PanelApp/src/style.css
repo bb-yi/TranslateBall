@@ -6,6 +6,15 @@
   text-rendering: geometricPrecision;
 }
 
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -15,12 +24,6 @@ body {
   min-width: 420px;
   min-height: 260px;
   overflow: hidden;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.8), rgba(224, 241, 238, 0.7)),
-    radial-gradient(circle at 70% 88%, rgba(25, 167, 184, 0.12), transparent 30%),
-    linear-gradient(90deg, rgba(30, 54, 59, 0.07) 1px, transparent 1px),
-    linear-gradient(0deg, rgba(30, 54, 59, 0.05) 1px, transparent 1px);
-  background-size: auto, auto, 24px 24px, 24px 24px;
 }
 
 button,
@@ -42,6 +45,14 @@ button {
   flex-direction: column;
   gap: 8px;
   position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(224, 241, 238, 0.68)),
+    radial-gradient(circle at 70% 88%, rgba(25, 167, 184, 0.12), transparent 30%),
+    linear-gradient(90deg, rgba(30, 54, 59, 0.07) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(30, 54, 59, 0.05) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px, 24px 24px;
 }
 
 .topbar {
