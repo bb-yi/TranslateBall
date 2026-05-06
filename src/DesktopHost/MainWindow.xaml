@@ -1,0 +1,66 @@
+<Window x:Class="DesktopHost.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TranslateBall"
+        Icon="Assets/TranslateBall.ico"
+        Width="56"
+        Height="56"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="True"
+        Topmost="True">
+    <Grid MouseLeftButtonDown="HandleSurfaceMouseLeftButtonDown">
+        <Border x:Name="OrbBorder"
+                CornerRadius="38"
+                BorderThickness="1.2"
+                BorderBrush="#66FFFFFF">
+            <Border.Background>
+                <RadialGradientBrush Center="0.32,0.28" RadiusX="0.86" RadiusY="0.86">
+                    <GradientStop Color="#FFFDFFFE" Offset="0" />
+                    <GradientStop Color="#B9D9F6F8" Offset="0.42" />
+                    <GradientStop Color="#AA5DAFB7" Offset="0.78" />
+                    <GradientStop Color="#FF1B3035" Offset="1" />
+                </RadialGradientBrush>
+            </Border.Background>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="28"
+                                  ShadowDepth="0"
+                                  Color="#5D19A7B8"
+                                  Opacity="0.8" />
+            </Border.Effect>
+
+            <Grid>
+                <Ellipse Margin="7"
+                         Stroke="#28FFFFFF"
+                         StrokeThickness="1">
+                    <Ellipse.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#9CFFFFFF" Offset="0" />
+                            <GradientStop Color="#15FFFFFF" Offset="1" />
+                        </LinearGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Margin="0,-2,0,0">
+                    <TextBlock HorizontalAlignment="Center"
+                               FontFamily="Bahnschrift"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="#FFF7FFFF"
+                               Text="T" />
+                    <TextBlock HorizontalAlignment="Center"
+                               Margin="0,-5,0,0"
+                               FontFamily="Segoe UI Variable Small"
+                               FontSize="7"
+                               Foreground="#CCF3FFFF"
+                               Text="offline" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

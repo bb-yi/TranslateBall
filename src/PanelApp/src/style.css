@@ -1,0 +1,504 @@
+:root {
+  color: #143036;
+  background: transparent;
+  font-family: "Aptos", "Segoe UI Variable", "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 420px;
+  min-height: 260px;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.8), rgba(224, 241, 238, 0.7)),
+    radial-gradient(circle at 70% 88%, rgba(25, 167, 184, 0.12), transparent 30%),
+    linear-gradient(90deg, rgba(30, 54, 59, 0.07) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(30, 54, 59, 0.05) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px, 24px 24px;
+}
+
+button,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.shell {
+  width: 100vw;
+  height: 100vh;
+  --editor-target-height: 124px;
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+}
+
+.topbar {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: move;
+  user-select: none;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 172px;
+  min-height: 34px;
+  pointer-events: none;
+}
+
+.brandMark {
+  width: 31px;
+  height: 31px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #f8ffff;
+  background: linear-gradient(140deg, #116a75, #19a7b8 54%, #f0c36a);
+  box-shadow: 0 14px 28px rgba(16, 93, 104, 0.22);
+}
+
+.brand strong {
+  display: block;
+  font-family: "Bahnschrift", "Segoe UI", sans-serif;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.brand span,
+.paneHeader span,
+.modelBanner span {
+  display: block;
+  margin-top: 1px;
+  color: rgba(20, 48, 54, 0.62);
+  font-size: 10px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+
+.languageSelect {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.languageSelect select {
+  width: 110px;
+  height: 32px;
+  appearance: none;
+  padding: 0 30px 0 12px;
+  border: 1px solid rgba(20, 48, 54, 0.13);
+  border-radius: 11px;
+  color: #143036;
+  background: rgba(255, 255, 255, 0.68);
+  outline: none;
+}
+
+.languageSelect svg {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+  color: rgba(20, 48, 54, 0.62);
+}
+
+.iconButton,
+.copyButton,
+.installButton,
+.statusPulse {
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #143036;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(20, 48, 54, 0.1);
+}
+
+.iconButton,
+.statusPulse {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.iconButton.active {
+  color: #f8ffff;
+  background: #116a75;
+  box-shadow: 0 10px 24px rgba(17, 106, 117, 0.18);
+}
+
+.statusPulse {
+  color: #f8ffff;
+  background: #143036;
+  box-shadow: 0 10px 24px rgba(20, 48, 54, 0.2);
+}
+
+.statusPulse.busy {
+  background: #116a75;
+}
+
+.runtimeBanner,
+.modelBanner {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid rgba(189, 77, 70, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 248, 239, 0.72);
+}
+
+.runtimeBanner {
+  justify-content: flex-start;
+  color: #903a34;
+}
+
+.modelBanner {
+  border-color: rgba(21, 119, 130, 0.18);
+  background: rgba(240, 250, 248, 0.72);
+}
+
+.installButton {
+  min-width: 96px;
+  height: 34px;
+  gap: 7px;
+  border-radius: 11px;
+  color: #f8ffff;
+  background: #116a75;
+  box-shadow: 0 12px 24px rgba(17, 106, 117, 0.16);
+}
+
+.installButton:disabled {
+  cursor: wait;
+  opacity: 0.76;
+}
+
+.progressTrack {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(20, 48, 54, 0.08);
+}
+
+.progressTrack span {
+  display: block;
+  height: 100%;
+  min-width: 4%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #19a7b8, #f0c36a);
+  transition: width 160ms ease;
+}
+
+.workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+.editorPane {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid rgba(20, 48, 54, 0.12);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.editorPane[data-source="true"] {
+  border-color: rgba(25, 167, 184, 0.42);
+  box-shadow: 0 14px 30px rgba(25, 167, 184, 0.1);
+}
+
+.paneHeader {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.paneHeader strong {
+  font-size: 14px;
+}
+
+.copyButton {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+
+.editorSurface {
+  position: relative;
+  min-height: min(var(--editor-target-height), calc(100vh - 122px));
+  height: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(250, 253, 251, 0.8));
+  box-shadow: inset 0 0 0 1px rgba(20, 48, 54, 0.1);
+}
+
+textarea,
+.textMirror {
+  width: 100%;
+  height: 100%;
+  padding: 11px 12px calc(11px + var(--scroll-spacer, 0px));
+  border: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+textarea {
+  position: relative;
+  z-index: 2;
+  resize: none;
+  outline: none;
+  color: #102d33;
+  caret-color: #102d33;
+  background: transparent;
+  overflow: auto;
+}
+
+textarea::selection {
+  color: #102d33;
+  background: rgba(25, 167, 184, 0.2);
+}
+
+textarea::placeholder {
+  color: rgba(20, 48, 54, 0.38);
+}
+
+.textMirror {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+}
+
+.mirrorToken {
+  border-radius: 7px;
+}
+
+.mirrorToken.word {
+  pointer-events: none;
+}
+
+.mirrorToken.word:hover,
+.mirrorToken.active {
+  background: #ffe7a8;
+  box-shadow: 0 0 0 2px rgba(255, 231, 168, 0.45);
+}
+
+.spin {
+  animation: spin 0.95s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.shell[data-size="mini"] {
+  padding: 10px 11px;
+  gap: 7px;
+}
+
+.shell[data-size="mini"] .brand {
+  min-width: 168px;
+}
+
+.shell[data-size="mini"] .brandMark {
+  width: 31px;
+  height: 31px;
+}
+
+.shell[data-size="mini"] .brand strong {
+  font-size: 15px;
+}
+
+.shell[data-size="mini"] .languageSelect select {
+  width: 98px;
+}
+
+.shell[data-size="mini"] .workspace {
+  gap: 10px;
+}
+
+.shell[data-size="mini"] .editorPane {
+  padding: 8px;
+  border-radius: 16px;
+}
+
+.shell[data-size="mini"] textarea,
+.shell[data-size="mini"] .textMirror {
+  padding: 10px 11px;
+  font-size: 14px;
+}
+
+.resizeHandle {
+  position: fixed;
+  z-index: 5;
+  background: transparent;
+}
+
+.resizeHandle.n,
+.resizeHandle.s {
+  left: 12px;
+  right: 12px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.resizeHandle.n {
+  top: 0;
+}
+
+.resizeHandle.s {
+  bottom: 0;
+}
+
+.resizeHandle.e,
+.resizeHandle.w {
+  top: 12px;
+  bottom: 12px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.resizeHandle.e {
+  right: 0;
+}
+
+.resizeHandle.w {
+  left: 0;
+}
+
+.resizeHandle.ne,
+.resizeHandle.se,
+.resizeHandle.sw,
+.resizeHandle.nw {
+  width: 16px;
+  height: 16px;
+}
+
+.resizeHandle.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.resizeHandle.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.resizeHandle.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.resizeHandle.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+@media (max-width: 660px) {
+  .shell {
+    padding: 10px 11px 12px;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 7px;
+  }
+
+  .brand {
+    min-width: 128px;
+  }
+
+  .brand span,
+  .paneHeader span {
+    display: none;
+  }
+
+  .toolbar {
+    gap: 5px;
+  }
+
+  .languageSelect select {
+    width: 88px;
+    padding-left: 9px;
+  }
+
+  .workspace {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 520px) {
+  .brand strong {
+    font-size: 13px;
+  }
+
+  .brandMark {
+    width: 28px;
+    height: 28px;
+  }
+
+  .iconButton,
+  .statusPulse,
+  .languageSelect select {
+    height: 28px;
+  }
+
+  .iconButton,
+  .statusPulse {
+    width: 28px;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .editorSurface {
+    min-height: min(var(--editor-target-height), max(96px, calc((100vh - 118px) / 2)));
+  }
+}
