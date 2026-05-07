@@ -110,11 +110,14 @@ public sealed class TranslatorSidecarClient : IAsyncDisposable
         string sourceLang,
         string targetLang,
         IReadOnlyList<SegmentDto> segments,
+        string translationMode,
+        string onlineProvider,
+        object providerConfigs,
         CancellationToken cancellationToken = default)
     {
         return SendRequestAsync<TranslationResponse>(
             "translateSegments",
-            new { sourceLang, targetLang, segments },
+            new { sourceLang, targetLang, segments, translationMode, onlineProvider, providerConfigs },
             cancellationToken);
     }
 
@@ -123,6 +126,17 @@ public sealed class TranslatorSidecarClient : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         return SendRequestAsync<InstallModelsResult>("installModels", new { pairs }, cancellationToken);
+    }
+
+    public Task<ProviderTestResult> TestProviderAsync(
+        string onlineProvider,
+        object providerConfigs,
+        CancellationToken cancellationToken = default)
+    {
+        return SendRequestAsync<ProviderTestResult>(
+            "testProvider",
+            new { onlineProvider, providerConfigs },
+            cancellationToken);
     }
 
     public async ValueTask DisposeAsync()

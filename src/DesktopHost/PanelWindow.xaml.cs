@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Windows;
+using System.ComponentModel;
 using System.Windows.Input;
 using System.IO;
 using DesktopHost.Models;
@@ -20,6 +21,7 @@ public partial class PanelWindow : Window
     private TaskCompletionSource<bool>? _navigationCompletion;
     private TaskCompletionSource<bool>? _bootstrapCompletion;
     private LanguageState? _lastLanguageState;
+    private bool _allowClose;
     private const double PanelCornerRadius = 20;
 
     public event EventHandler? SizePresetChanged;
@@ -38,6 +40,7 @@ public partial class PanelWindow : Window
             WindowRegionHelper.ApplyRoundedRegion(this, PanelCornerRadius);
             await EnsureWebViewReadyAsync();
         };
+        SourceInitialized += (_, _) => WindowSwitcherVisibilityHelper.HideFromSwitcher(this);
         SizeChanged += (_, _) => WindowRegionHelper.ApplyRoundedRegion(this, PanelCornerRadius);
         Deactivated += HandlePanelDeactivated;
     }
@@ -96,6 +99,20 @@ public partial class PanelWindow : Window
             await WaitForTaskAsync(_bootstrapCompletion?.Task ?? Task.CompletedTask, TimeSpan.FromSeconds(20), cancellationToken);
             result.Steps.Add("bootstrap-published");
 
+            result.HiddenFromWindowSwitcher = WindowSwitcherVisibilityHelper.IsHiddenFromSwitcher(this);
+            if (!result.HiddenFromWindowSwitcher)
+            {
+                throw new InvalidOperationException("Panel window still has an app-switcher style.");
+            }
+            result.Steps.Add("panel-hidden-from-switcher");
+
+            result.ExternalCloseHidesPanel = VerifyExternalCloseHidesPanel();
+            if (!result.ExternalCloseHidesPanel)
+            {
+                throw new InvalidOperationException("External panel close did not hide the panel safely.");
+            }
+            result.Steps.Add("external-close-hides-panel");
+
             var languageState = _lastLanguageState ?? await _sidecarClient.ListLanguagesAsync(cancellationToken);
             result.InstalledPairs = languageState.InstalledPairs.ToArray();
             result.DependenciesReady = languageState.DependenciesReady;
@@ -151,6 +168,12 @@ public partial class PanelWindow : Window
             var rightAfterLeft = await WaitForEditorTextAsync("right", text => IsMeaningfulTranslation(text, leftInput), TimeSpan.FromSeconds(25), cancellationToken);
             result.LeftToRightOutput = rightAfterLeft;
             result.Steps.Add("left-to-right-translated");
+            result.ProviderMetadataVerified = await VerifyProviderMetadataAsync("right", cancellationToken);
+            if (!result.ProviderMetadataVerified)
+            {
+                throw new InvalidOperationException("Translation provider metadata was not shown for offline fallback.");
+            }
+            result.Steps.Add("provider-metadata-verified");
 
             var rightInput = "Good morning.";
             var leftBeforeRightInput = await GetEditorTextAsync("left");
@@ -254,6 +277,11 @@ public partial class PanelWindow : Window
 
     public void ShowNear(Window anchor)
     {
+        if (Owner is null && anchor != this)
+        {
+            Owner = anchor;
+        }
+
         var area = SystemParameters.WorkArea;
         var preferredLeft = anchor.Left + anchor.Width + 18;
         if (preferredLeft + Width > area.Right - 12)
@@ -265,6 +293,7 @@ public partial class PanelWindow : Window
         Top = Math.Clamp(anchor.Top + (anchor.Height / 2) - (Height / 2), area.Top + 12, area.Bottom - Height - 12);
 
         Show();
+        WindowSwitcherVisibilityHelper.HideFromSwitcher(this);
         Activate();
         Focus();
 
@@ -272,6 +301,23 @@ public partial class PanelWindow : Window
         {
             _ = PublishBootstrapStateAsync();
         }
+    }
+
+    public void AllowClose()
+    {
+        _allowClose = true;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -420,6 +466,27 @@ public partial class PanelWindow : Window
                 }
 
                 break;
+            case "setTranslationRouting":
+                if (message.Payload.HasValue)
+                {
+                    SetTranslationRouting(message.Payload.Value);
+                }
+
+                break;
+            case "setProviderCredentials":
+                if (message.Payload.HasValue)
+                {
+                    SetProviderCredentials(message.Payload.Value);
+                }
+
+                break;
+            case "testProvider":
+                if (message.Payload.HasValue)
+                {
+                    await HandleTestProviderAsync(message.Payload.Value);
+                }
+
+                break;
             case "movePanel":
                 if (message.Payload.HasValue)
                 {
@@ -453,7 +520,10 @@ public partial class PanelWindow : Window
                 languageState.InstalledPairs,
                 languages = languageState.Languages.Count > 0
                     ? languageState.Languages
-                    : AppLanguageCatalog.DefaultLanguages
+                    : AppLanguageCatalog.DefaultLanguages,
+                translationMode = _settingsService.Current.TranslationMode,
+                onlineProvider = _settingsService.Current.OnlineProvider,
+                providerConfiguration = _settingsService.GetProviderConfigurationState()
             };
 
         Directory.CreateDirectory(_paths.LocalAppDataDirectory);
@@ -489,7 +559,10 @@ public partial class PanelWindow : Window
             var response = await _sidecarClient.TranslateSegmentsAsync(
                 request.SourceLang,
                 request.TargetLang,
-                request.Segments);
+                request.Segments,
+                AppSettingsService.NormalizeTranslationMode(request.TranslationMode ?? _settingsService.Current.TranslationMode),
+                AppSettingsService.NormalizeOnlineProvider(request.OnlineProvider ?? _settingsService.Current.OnlineProvider),
+                _settingsService.GetSidecarProviderConfigs());
 
             PostMessageToUi(
                 "translationResult",
@@ -497,7 +570,8 @@ public partial class PanelWindow : Window
                 {
                     request.Revision,
                     request.SourceSide,
-                    response.Segments
+                    response.Segments,
+                    response.Provider
                 });
         }
         catch (SidecarRequestException ex)
@@ -578,8 +652,73 @@ public partial class PanelWindow : Window
                 _settingsService.Current.SizePreset,
                 _settingsService.Current.PanelPinned,
                 panelWidth = Width,
-                panelHeight = Height
+                panelHeight = Height,
+                _settingsService.Current.TranslationMode,
+                _settingsService.Current.OnlineProvider,
+                providerConfiguration = _settingsService.GetProviderConfigurationState()
             });
+    }
+
+    private void SetTranslationRouting(JsonElement payload)
+    {
+        var mode = payload.TryGetProperty("mode", out var modeElement)
+            ? modeElement.GetString() ?? "auto"
+            : "auto";
+        var provider = payload.TryGetProperty("provider", out var providerElement)
+            ? providerElement.GetString() ?? "baidu"
+            : "baidu";
+
+        _settingsService.SetTranslationRouting(mode, provider);
+        PublishSettingsState();
+    }
+
+    private void SetProviderCredentials(JsonElement payload)
+    {
+        SaveProviderCredentialsFromPayload(payload);
+        PublishSettingsState();
+    }
+
+    private async Task HandleTestProviderAsync(JsonElement payload)
+    {
+        var provider = SaveProviderCredentialsFromPayload(payload);
+        PublishSettingsState();
+
+        try
+        {
+            var result = await _sidecarClient.TestProviderAsync(provider, _settingsService.GetSidecarProviderConfigs());
+            PostMessageToUi(
+                "providerTestResult",
+                new
+                {
+                    requestedProvider = provider,
+                    result.Ok,
+                    providerMetadata = result.Provider,
+                    result.Sample
+                });
+        }
+        catch (SidecarRequestException ex)
+        {
+            PostMessageToUi("providerTestError", new { provider, error = ex.Error });
+        }
+    }
+
+    private string SaveProviderCredentialsFromPayload(JsonElement payload)
+    {
+        var provider = payload.TryGetProperty("provider", out var providerElement)
+            ? providerElement.GetString() ?? "baidu"
+            : "baidu";
+        var appId = payload.TryGetProperty("appId", out var appIdElement)
+            ? appIdElement.GetString() ?? string.Empty
+            : string.Empty;
+        var secret = payload.TryGetProperty("secret", out var secretElement)
+            ? secretElement.GetString() ?? string.Empty
+            : string.Empty;
+        var apiKey = payload.TryGetProperty("apiKey", out var apiKeyElement)
+            ? apiKeyElement.GetString() ?? string.Empty
+            : string.Empty;
+
+        _settingsService.SetProviderCredentials(provider, appId, secret, apiKey);
+        return AppSettingsService.NormalizeOnlineProvider(provider);
     }
 
     private void HandleDragSurfaceMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -680,7 +819,9 @@ public partial class PanelWindow : Window
         string SourceSide,
         string SourceLang,
         string TargetLang,
-        IReadOnlyList<SegmentDto> Segments);
+        IReadOnlyList<SegmentDto> Segments,
+        string? TranslationMode = null,
+        string? OnlineProvider = null);
 
     private sealed record InstallModelsPayload(IReadOnlyList<LanguagePair> Pairs);
 
@@ -804,8 +945,23 @@ public partial class PanelWindow : Window
               if (!token) {
                 return { ok: false, error: 'word-token-not-found' };
               }
-              token.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-              token.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+              const rect = token.getBoundingClientRect();
+              const clientX = rect.left + rect.width / 2;
+              const clientY = rect.top + rect.height / 2;
+              const hit = document.elementFromPoint(clientX, clientY);
+              if (hit !== token) {
+                return { ok: false, error: `visible-token-not-hit:${hit?.className ?? 'none'}` };
+              }
+
+              for (const eventName of ['pointerover', 'pointerenter', 'pointermove']) {
+                token.dispatchEvent(new PointerEvent(eventName, {
+                  bubbles: eventName !== 'pointerenter',
+                  clientX,
+                  clientY,
+                  pointerType: 'mouse'
+                }));
+              }
+              token.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX, clientY }));
               return { ok: true, value: token.dataset.highlightKey || '' };
             })();
             """;
@@ -824,7 +980,8 @@ public partial class PanelWindow : Window
                     (() => {
                       const leftActive = document.querySelectorAll('[data-testid="left-token"].active').length;
                       const rightActive = document.querySelectorAll('[data-testid="right-token"].active').length;
-                      return leftActive >= 1 && rightActive >= 1;
+                      const leftSegment = document.querySelectorAll('[data-testid="left-token"].segmentActive').length;
+                      return rightActive >= 1 && (leftActive >= 1 || leftSegment >= 1);
                     })();
                     """;
                 var activeJson = await Browser.CoreWebView2.ExecuteScriptAsync(activeScript);
@@ -854,6 +1011,17 @@ public partial class PanelWindow : Window
         SetPanelPinned(false);
         Activate();
         return visibleAndTopmost;
+    }
+
+    private bool VerifyExternalCloseHidesPanel()
+    {
+        Show();
+        Close();
+        var hiddenWithoutDisposal = !IsVisible && Browser is not null;
+        Show();
+        WindowSwitcherVisibilityHelper.HideFromSwitcher(this);
+        Activate();
+        return hiddenWithoutDisposal;
     }
 
     private async Task ActivateExternalProbeAsync(CancellationToken cancellationToken)
@@ -1119,6 +1287,31 @@ public partial class PanelWindow : Window
         return !hasLargeGap;
     }
 
+    private async Task<bool> VerifyProviderMetadataAsync(string side, CancellationToken cancellationToken)
+    {
+        await WaitForConditionAsync(
+            async () =>
+            {
+                var script = $$"""
+                    (() => {
+                      const badge = document.querySelector('[data-testid="{{side}}-provider-badge"]');
+                      return {
+                        provider: badge?.dataset.provider || '',
+                        text: badge?.textContent || ''
+                      };
+                    })();
+                    """;
+                var response = await Browser.CoreWebView2.ExecuteScriptAsync(script);
+                var payload = JsonSerializer.Deserialize<ProviderBadgeScriptResult>(response, JsonOptions);
+                return !string.Equals(payload?.Provider, "input", StringComparison.OrdinalIgnoreCase) &&
+                       !string.Equals(payload?.Provider, "pending", StringComparison.OrdinalIgnoreCase) &&
+                       !string.IsNullOrWhiteSpace(payload?.Text);
+            },
+            TimeSpan.FromSeconds(5),
+            cancellationToken);
+        return true;
+    }
+
     private async Task<bool> TrySetClipboardTextAsync(string text)
     {
         Exception? lastException = null;
@@ -1242,6 +1435,7 @@ public partial class PanelWindow : Window
     }
 
     private sealed record ScriptResult(bool Ok, string? Error, string? Value);
+    private sealed record ProviderBadgeScriptResult(string Provider, string Text);
 }
 
 public sealed class PanelSelfTestResult
@@ -1251,6 +1445,8 @@ public sealed class PanelSelfTestResult
     public bool WebViewReady { get; set; }
     public bool DependenciesReady { get; set; }
     public string? DependencyError { get; set; }
+    public bool HiddenFromWindowSwitcher { get; set; }
+    public bool ExternalCloseHidesPanel { get; set; }
     public string ModelsDirectory { get; set; } = string.Empty;
     public string PanelDistDirectory { get; set; } = string.Empty;
     public string[] InstalledPairs { get; set; } = [];
@@ -1258,6 +1454,7 @@ public sealed class PanelSelfTestResult
     public string? RightToLeftOutput { get; set; }
     public string? CopyOutput { get; set; }
     public bool HighlightVerified { get; set; }
+    public bool ProviderMetadataVerified { get; set; }
     public bool PanelPinnedBeforeToggle { get; set; }
     public bool PanelPinnedAfterPin { get; set; }
     public bool PanelPinnedAfterUnpin { get; set; }

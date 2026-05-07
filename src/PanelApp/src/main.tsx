@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clipboard,
   Download,
+  KeyRound,
   Languages,
   Loader2,
   Minimize2,
@@ -18,6 +19,8 @@ import './style.css';
 
 type Side = 'left' | 'right';
 type SizePreset = 'compact' | 'mini';
+type TranslationMode = 'auto' | 'online' | 'offline';
+type OnlineProvider = 'baidu' | 'google' | 'microsoft';
 
 type LanguageDescriptor = {
   code: string;
@@ -42,6 +45,9 @@ type BootstrapState = {
   usingBundledPython: boolean;
   installedPairs: string[];
   languages: LanguageDescriptor[];
+  translationMode?: TranslationMode;
+  onlineProvider?: OnlineProvider;
+  providerConfiguration?: ProviderConfiguration;
 };
 
 type SettingsState = {
@@ -49,13 +55,18 @@ type SettingsState = {
   panelPinned: boolean;
   panelWidth: number;
   panelHeight: number;
+  translationMode?: TranslationMode;
+  onlineProvider?: OnlineProvider;
+  providerConfiguration?: ProviderConfiguration;
 };
 
 type UiMessage =
   | { type: 'bootstrapState'; payload: BootstrapState }
   | { type: 'settingsChanged'; payload: SettingsState }
-  | { type: 'translationResult'; payload: { revision: number; sourceSide: Side; segments: Segment[] } }
+  | { type: 'translationResult'; payload: { revision: number; sourceSide: Side; segments: Segment[]; provider?: TranslationProvider } }
   | { type: 'translationError'; payload: { revision: number; sourceSide: Side; error: SidecarError } }
+  | { type: 'providerTestResult'; payload: { requestedProvider: OnlineProvider; ok: boolean; providerMetadata?: TranslationProvider; sample?: string | null } }
+  | { type: 'providerTestError'; payload: { provider: OnlineProvider; error: SidecarError } }
   | { type: 'installProgress'; payload: InstallProgress }
   | { type: 'modelsInstalled'; payload: { installedPairs: string[]; languages: LanguageDescriptor[] } }
   | { type: 'installationError'; payload: { error: SidecarError } }
@@ -67,6 +78,27 @@ type InstallProgress = {
   progress: number;
   downloadedBytes?: number;
   totalBytes?: number;
+};
+
+type ProviderConfiguration = {
+  baiduConfigured: boolean;
+  googleConfigured: boolean;
+  microsoftConfigured: boolean;
+};
+
+type TranslationProvider = {
+  id: 'argos' | 'baidu' | 'google' | 'microsoft' | string;
+  label: string;
+  kind: 'offline' | 'online' | string;
+  fallbackUsed: boolean;
+  fallbackReason?: string | null;
+};
+
+type SourceBadge = {
+  label: string;
+  providerId: string;
+  state: 'input' | 'pending' | 'provider';
+  fallback?: boolean;
 };
 
 type TextToken = {
@@ -91,6 +123,8 @@ type ActiveToken = {
   normalized: string;
 };
 
+type TokenHighlight = 'none' | 'word' | 'segment';
+
 declare global {
   interface Window {
     chrome?: {
@@ -108,10 +142,18 @@ const defaultLanguages: LanguageDescriptor[] = [
   { code: 'en', name: 'English' },
 ];
 
+const editorPlaceholders: Record<Side, string> = {
+  left: '输入中文...',
+  right: 'Type English...',
+};
+
 const requiredPairs = [
   { sourceLang: 'zh', targetLang: 'en' },
   { sourceLang: 'en', targetLang: 'zh' },
 ];
+
+const inputBadge: SourceBadge = { label: '输入', providerId: 'input', state: 'input' };
+const pendingBadge: SourceBadge = { label: '翻译中', providerId: 'pending', state: 'pending' };
 
 function App() {
   const [leftLang, setLeftLang] = useState('zh');
@@ -133,6 +175,25 @@ function App() {
   const [copyState, setCopyState] = useState<Side | null>(null);
   const [panelPinned, setPanelPinned] = useState(false);
   const [sizePreset, setSizePreset] = useState<SizePreset>('compact');
+  const [translationMode, setTranslationMode] = useState<TranslationMode>('auto');
+  const [onlineProvider, setOnlineProvider] = useState<OnlineProvider>('baidu');
+  const [providerConfiguration, setProviderConfiguration] = useState<ProviderConfiguration>({
+    baiduConfigured: false,
+    googleConfigured: false,
+    microsoftConfigured: true,
+  });
+  const [credentialEditorOpen, setCredentialEditorOpen] = useState(false);
+  const [credentialDraft, setCredentialDraft] = useState({
+    baiduAppId: '',
+    baiduSecret: '',
+  });
+  const [providerTest, setProviderTest] = useState<{ provider: OnlineProvider; status: 'idle' | 'testing' | 'ok' | 'error'; message: string }>({
+    provider: 'baidu',
+    status: 'idle',
+    message: '',
+  });
+  const [leftSourceBadge, setLeftSourceBadge] = useState<SourceBadge>(inputBadge);
+  const [rightSourceBadge, setRightSourceBadge] = useState<SourceBadge>(inputBadge);
 
   const revisionRef = useRef(0);
   const latestRequestRef = useRef<{ revision: number; sourceSide: Side; segments: Segment[] } | null>(null);
@@ -173,25 +234,47 @@ function App() {
           setDependencyError(message.payload.dependencyError ?? null);
           setInstalledPairs(message.payload.installedPairs ?? []);
           setLanguages(message.payload.languages?.length ? message.payload.languages : defaultLanguages);
+          setTranslationMode(normalizeTranslationMode(message.payload.translationMode));
+          setOnlineProvider(normalizeOnlineProvider(message.payload.onlineProvider));
+          setProviderConfiguration(normalizeProviderConfiguration(message.payload.providerConfiguration));
           setStatus(message.payload.serviceReady ? 'Local translator ready' : 'Translator runtime needs setup');
           break;
         case 'settingsChanged':
           setPanelPinned(Boolean(message.payload.panelPinned));
           setSizePreset(message.payload.sizePreset === 'mini' ? 'mini' : 'compact');
+          setTranslationMode(normalizeTranslationMode(message.payload.translationMode));
+          setOnlineProvider(normalizeOnlineProvider(message.payload.onlineProvider));
+          setProviderConfiguration(normalizeProviderConfiguration(message.payload.providerConfiguration));
           break;
         case 'translationResult':
           if (!latestRequestRef.current || latestRequestRef.current.revision !== message.payload.revision) {
             return;
           }
           setIsTranslating(false);
-          applyTranslationResult(message.payload.sourceSide, message.payload.segments);
-          setStatus('Synced');
+          applyTranslationResult(message.payload.sourceSide, message.payload.segments, message.payload.provider);
+          setStatus(providerStatusText(message.payload.provider));
           break;
         case 'translationError':
           if (!latestRequestRef.current || latestRequestRef.current.revision !== message.payload.revision) {
             return;
           }
           setIsTranslating(false);
+          setStatus(message.payload.error.message);
+          break;
+        case 'providerTestResult':
+          setProviderTest({
+            provider: normalizeOnlineProvider(message.payload.requestedProvider),
+            status: 'ok',
+            message: `可用 · ${message.payload.sample ?? message.payload.providerMetadata?.label ?? ''}`.trim(),
+          });
+          setStatus(`${providerLabel(normalizeOnlineProvider(message.payload.requestedProvider))} ready`);
+          break;
+        case 'providerTestError':
+          setProviderTest({
+            provider: normalizeOnlineProvider(message.payload.provider),
+            status: 'error',
+            message: message.payload.error.message,
+          });
           setStatus(message.payload.error.message);
           break;
         case 'installProgress':
@@ -219,42 +302,74 @@ function App() {
     return () => window.chrome?.webview?.removeEventListener('message', handler);
   }, []);
 
-  function applyTranslationResult(sourceSide: Side, translatedSegments: Segment[]) {
+  function applyTranslationResult(sourceSide: Side, translatedSegments: Segment[], provider?: TranslationProvider) {
     const sourceSegments = latestRequestRef.current?.sourceSide === sourceSide
       ? latestRequestRef.current.segments
       : translatedSegments;
     const translatedText = joinSegments(translatedSegments, sourceSegments);
+    const badge = badgeFromProvider(provider);
     if (sourceSide === 'left') {
       setRightText(translatedText);
       setRightSegments(translatedSegments);
+      setRightSourceBadge(badge);
     } else {
       setLeftText(translatedText);
       setLeftSegments(translatedSegments);
+      setLeftSourceBadge(badge);
     }
   }
 
   function handleTextChange(side: Side, value: string) {
     setActiveToken(null);
     setLastEditedSide(side);
+    const detectedLanguage = detectTextLanguage(value);
+    const nextSourceLang = detectedLanguage ?? (side === 'left' ? leftLang : rightLang);
+    const nextTargetLang = nextSourceLang === 'zh' ? 'en' : 'zh';
     if (side === 'left') {
       setLeftText(value);
       setLeftSegments(splitIntoSegments(value));
+      setLeftSourceBadge(inputBadge);
+      if (detectedLanguage && (leftLang !== nextSourceLang || rightLang !== nextTargetLang)) {
+        setLeftLang(nextSourceLang);
+        setRightLang(nextTargetLang);
+      }
     } else {
       setRightText(value);
       setRightSegments(splitIntoSegments(value));
+      setRightSourceBadge(inputBadge);
+      if (detectedLanguage && (rightLang !== nextSourceLang || leftLang !== nextTargetLang)) {
+        setRightLang(nextSourceLang);
+        setLeftLang(nextTargetLang);
+      }
     }
 
-    scheduleTranslate(side, value);
+    scheduleTranslate(side, value, {
+      sourceLang: nextSourceLang,
+      targetLang: nextTargetLang,
+      translationMode,
+      onlineProvider,
+    });
   }
 
-  function scheduleTranslate(sourceSide: Side, value: string) {
+  function scheduleTranslate(
+    sourceSide: Side,
+    value: string,
+    override?: {
+      sourceLang?: string;
+      targetLang?: string;
+      translationMode?: TranslationMode;
+      onlineProvider?: OnlineProvider;
+    },
+  ) {
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
     }
 
     debounceRef.current = window.setTimeout(() => {
-      const sourceLang = sourceSide === 'left' ? leftLang : rightLang;
-      const targetLang = sourceSide === 'left' ? rightLang : leftLang;
+      const sourceLang = override?.sourceLang ?? (sourceSide === 'left' ? leftLang : rightLang);
+      const targetLang = override?.targetLang ?? (sourceSide === 'left' ? rightLang : leftLang);
+      const requestTranslationMode = override?.translationMode ?? translationMode;
+      const requestOnlineProvider = override?.onlineProvider ?? onlineProvider;
       const pairCode = `${sourceLang}-${targetLang}`;
       const segments = splitIntoSegments(value);
 
@@ -262,9 +377,11 @@ function App() {
         if (sourceSide === 'left') {
           setRightText('');
           setRightSegments([]);
+          setRightSourceBadge(inputBadge);
         } else {
           setLeftText('');
           setLeftSegments([]);
+          setLeftSourceBadge(inputBadge);
         }
         return;
       }
@@ -274,7 +391,7 @@ function App() {
         return;
       }
 
-      if (!installedPairs.includes(pairCode)) {
+      if (requestTranslationMode === 'offline' && !installedPairs.includes(pairCode)) {
         setStatus(`Install ${pairCode} model first`);
         return;
       }
@@ -284,6 +401,11 @@ function App() {
       latestRequestRef.current = { revision, sourceSide, segments };
       setIsTranslating(true);
       setStatus('Translating');
+      if (sourceSide === 'left') {
+        setRightSourceBadge(pendingBadge);
+      } else {
+        setLeftSourceBadge(pendingBadge);
+      }
 
       postToHost('translate', {
         revision,
@@ -291,8 +413,38 @@ function App() {
         sourceLang,
         targetLang,
         segments,
+        translationMode: requestTranslationMode,
+        onlineProvider: requestOnlineProvider,
       });
     }, 400);
+  }
+
+  function retranslateLastEditedSide(mode: TranslationMode, provider: OnlineProvider) {
+    const sourceSide = lastEditedSide;
+    const value = sourceSide === 'left' ? leftText : rightText;
+    if (!value.trim()) {
+      return;
+    }
+
+    const detectedLanguage = detectTextLanguage(value);
+    const sourceLang = detectedLanguage ?? (sourceSide === 'left' ? leftLang : rightLang);
+    const targetLang = sourceLang === 'zh' ? 'en' : 'zh';
+    if (detectedLanguage) {
+      if (sourceSide === 'left') {
+        setLeftLang(sourceLang);
+        setRightLang(targetLang);
+      } else {
+        setRightLang(sourceLang);
+        setLeftLang(targetLang);
+      }
+    }
+
+    scheduleTranslate(sourceSide, value, {
+      sourceLang,
+      targetLang,
+      translationMode: mode,
+      onlineProvider: provider,
+    });
   }
 
   function installModels() {
@@ -310,6 +462,8 @@ function App() {
     setRightText(leftText);
     setLeftSegments(rightSegments);
     setRightSegments(leftSegments);
+    setLeftSourceBadge(rightSourceBadge);
+    setRightSourceBadge(leftSourceBadge);
     setActiveToken(null);
   }
 
@@ -327,6 +481,39 @@ function App() {
 
   function togglePinned() {
     postToHost('setPinned', { pinned: !panelPinned });
+  }
+
+  function changeTranslationMode(mode: TranslationMode) {
+    setTranslationMode(mode);
+    postToHost('setTranslationRouting', { mode, provider: onlineProvider });
+    retranslateLastEditedSide(mode, onlineProvider);
+  }
+
+  function changeOnlineProvider(provider: OnlineProvider) {
+    setOnlineProvider(provider);
+    postToHost('setTranslationRouting', { mode: translationMode, provider });
+    retranslateLastEditedSide(translationMode, provider);
+  }
+
+  function saveCredentials() {
+    postToHost('setProviderCredentials', {
+      provider: onlineProvider,
+      appId: credentialDraft.baiduAppId,
+      secret: credentialDraft.baiduSecret,
+      apiKey: '',
+    });
+    setCredentialEditorOpen(false);
+    setCredentialDraft({ baiduAppId: '', baiduSecret: '' });
+  }
+
+  function testProvider() {
+    setProviderTest({ provider: onlineProvider, status: 'testing', message: '测试中' });
+    postToHost('testProvider', {
+      provider: onlineProvider,
+      appId: credentialDraft.baiduAppId,
+      secret: credentialDraft.baiduSecret,
+      apiKey: '',
+    });
   }
 
   function syncEditorScroll(sourceSide: Side) {
@@ -424,6 +611,11 @@ function App() {
   const rightPair = `${rightLang}-${leftLang}`;
   const leftReady = installedPairs.includes(leftPair);
   const rightReady = installedPairs.includes(rightPair);
+  const selectedProviderConfigured = onlineProvider === 'google'
+    ? providerConfiguration.googleConfigured
+    : onlineProvider === 'microsoft'
+      ? providerConfiguration.microsoftConfigured
+      : providerConfiguration.baiduConfigured;
 
   return (
     <main
@@ -450,6 +642,35 @@ function App() {
           <div className={isTranslating ? 'statusPulse busy' : 'statusPulse'} title={status}>
             {isTranslating ? <RotateCw className="spin" size={16} /> : <Check size={16} />}
           </div>
+          <div className="modeControl" data-no-drag="true" title="Translation mode">
+            {(['auto', 'online', 'offline'] as const).map((mode) => (
+              <button
+                className={translationMode === mode ? 'modeOption active' : 'modeOption'}
+                key={mode}
+                onClick={() => changeTranslationMode(mode)}
+                type="button"
+              >
+                {mode === 'auto' ? '自动' : mode === 'online' ? '在线' : '离线'}
+              </button>
+            ))}
+          </div>
+          <label className="providerSelect" data-no-drag="true" title="Online provider">
+            <select value={onlineProvider} onChange={(event) => changeOnlineProvider(normalizeOnlineProvider(event.target.value))}>
+              <option value="baidu">百度</option>
+              <option value="google">Google 网页</option>
+              <option value="microsoft">Microsoft 网页</option>
+            </select>
+            <ChevronDown size={13} />
+          </label>
+          <button
+            className={selectedProviderConfigured ? 'iconButton configured' : 'iconButton warning'}
+            data-no-drag="true"
+            onClick={() => setCredentialEditorOpen((value) => !value)}
+            title={selectedProviderConfigured ? 'Online provider configured' : 'Configure online provider'}
+            type="button"
+          >
+            <KeyRound size={15} />
+          </button>
           <LanguageSelect value={leftLang} languages={languages} onChange={setLeftLang} />
           <button className="iconButton" onClick={swapLanguages} title="Swap languages" type="button">
             <RefreshCcw size={16} />
@@ -469,6 +690,63 @@ function App() {
           </button>
         </div>
       </header>
+
+      {credentialEditorOpen && (
+        <section className="credentialPanel" data-no-drag="true">
+          <div>
+            <strong>{onlineProvider === 'baidu' ? '百度翻译密钥' : providerLabel(onlineProvider)}</strong>
+            <span>
+              {onlineProvider !== 'baidu'
+                ? '无需 key，实验性网页接口'
+                : selectedProviderConfigured
+                  ? '已保存，可重新输入覆盖'
+                  : '保存在本机用户加密设置中'}
+            </span>
+          </div>
+          {onlineProvider !== 'baidu' ? (
+            <p className="providerNote">{providerLabel(onlineProvider)} 不需要 API key，失败时会回退 Argos 离线。</p>
+          ) : (
+            <>
+              <input
+                value={credentialDraft.baiduAppId}
+                onChange={(event) => setCredentialDraft((draft) => ({ ...draft, baiduAppId: event.target.value }))}
+                placeholder="百度 App ID"
+                type="text"
+              />
+              <input
+                value={credentialDraft.baiduSecret}
+                onChange={(event) => setCredentialDraft((draft) => ({ ...draft, baiduSecret: event.target.value }))}
+                placeholder="百度密钥"
+                type="password"
+              />
+            </>
+          )}
+          {onlineProvider === 'baidu' && (
+            <button className="installButton compact" onClick={saveCredentials} type="button">
+              保存
+            </button>
+          )}
+          <button
+            className="testButton"
+            disabled={providerTest.status === 'testing'}
+            onClick={testProvider}
+            type="button"
+          >
+            {providerTest.status === 'testing' ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
+            测试
+          </button>
+          <span
+            className={`providerTestStatus ${providerTest.status}`}
+            title={providerTest.message}
+          >
+            {providerTest.provider === onlineProvider && providerTest.message
+              ? providerTest.message
+              : selectedProviderConfigured
+                ? '已保存'
+                : '未配置'}
+          </span>
+        </section>
+      )}
 
       {!serviceReady && (
         <section className="runtimeBanner">
@@ -508,6 +786,7 @@ function App() {
           side="left"
           isActiveSource={lastEditedSide === 'left'}
           copyState={copyState === 'left'}
+          sourceBadge={leftSourceBadge}
           onChange={(value) => handleTextChange('left', value)}
           onCopy={() => copy('left')}
           onTokenEnter={setActiveToken}
@@ -526,6 +805,7 @@ function App() {
           side="right"
           isActiveSource={lastEditedSide === 'right'}
           copyState={copyState === 'right'}
+          sourceBadge={rightSourceBadge}
           onChange={(value) => handleTextChange('right', value)}
           onCopy={() => copy('right')}
           onTokenEnter={setActiveToken}
@@ -572,6 +852,19 @@ function LanguageSelect({
   );
 }
 
+function ProviderBadge({ badge, side }: { badge: SourceBadge; side: Side }) {
+  return (
+    <div
+      className={badge.fallback ? 'providerBadge fallback' : `providerBadge ${badge.state}`}
+      data-provider={badge.providerId}
+      data-testid={`${side}-provider-badge`}
+      title={badge.label}
+    >
+      {badge.label}
+    </div>
+  );
+}
+
 function EditorPane({
   title,
   pairReady,
@@ -583,6 +876,7 @@ function EditorPane({
   side,
   isActiveSource,
   copyState,
+  sourceBadge,
   onChange,
   onCopy,
   onTokenEnter,
@@ -599,54 +893,74 @@ function EditorPane({
   side: Side;
   isActiveSource: boolean;
   copyState: boolean;
+  sourceBadge: SourceBadge;
   onChange: (value: string) => void;
   onCopy: () => void;
   onTokenEnter: (token: ActiveToken) => void;
   onTokenLeave: () => void;
   onScrollSync: () => void;
 }) {
-  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const displayRef = useRef<HTMLDivElement | null>(null);
+  const localScrollSyncRef = useRef(false);
 
-  function handleScroll() {
-    if (!mirrorRef.current || !textareaRef.current) {
+  function beginEditing() {
+    setIsEditing(true);
+    onTokenLeave();
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }
+
+  function syncLocalScroll(scrollTop: number, scrollLeft: number, source: 'textarea' | 'display') {
+    const textarea = textareaRef.current;
+    const display = displayRef.current;
+    if (!textarea || !display) {
       return;
     }
 
-    mirrorRef.current.scrollTop = textareaRef.current.scrollTop;
-    mirrorRef.current.scrollLeft = textareaRef.current.scrollLeft;
+    localScrollSyncRef.current = true;
+    if (source === 'textarea') {
+      display.scrollTop = scrollTop;
+      display.scrollLeft = scrollLeft;
+    } else {
+      textarea.scrollTop = scrollTop;
+      textarea.scrollLeft = scrollLeft;
+    }
+
+    window.requestAnimationFrame(() => {
+      localScrollSyncRef.current = false;
+    });
+  }
+
+  function handleScroll() {
+    if (!displayRef.current || !textareaRef.current || localScrollSyncRef.current) {
+      return;
+    }
+
+    syncLocalScroll(textareaRef.current.scrollTop, textareaRef.current.scrollLeft, 'textarea');
     onScrollSync();
   }
 
-  function handlePointerMove(event: React.PointerEvent<HTMLTextAreaElement>) {
-    if (!mirrorRef.current) {
+  function handleDisplayScroll() {
+    if (!displayRef.current || !textareaRef.current || localScrollSyncRef.current) {
       return;
     }
 
-    const tokenElement = document
-      .elementsFromPoint(event.clientX, event.clientY)
-      .find((element) =>
-        element instanceof HTMLElement &&
-        mirrorRef.current?.contains(element) &&
-        element.dataset.testid === `${side}-token` &&
-        element.dataset.word === 'true',
-      ) as HTMLElement | undefined;
+    syncLocalScroll(displayRef.current.scrollTop, displayRef.current.scrollLeft, 'display');
+    onScrollSync();
+  }
 
-    if (!tokenElement) {
-      onTokenLeave();
-      return;
-    }
-
-    const wordIndex = Number(tokenElement.dataset.wordIndex);
-    if (!Number.isFinite(wordIndex)) {
-      onTokenLeave();
+  function handleTokenEnter(token: TextToken) {
+    if (!token.isWord) {
       return;
     }
 
     onTokenEnter({
       side,
-      segmentId: tokenElement.dataset.segmentId ?? '',
-      wordIndex,
-      normalized: tokenElement.dataset.normalized ?? '',
+      segmentId: token.segmentId,
+      wordIndex: token.wordIndex,
+      normalized: token.normalized,
     });
   }
 
@@ -668,24 +982,42 @@ function EditorPane({
         </button>
       </div>
 
-      <div className="editorSurface">
+      <div className="editorSurface" data-editing={isEditing}>
         <textarea
           data-testid={`${side}-editor`}
           ref={textareaRef}
           value={value}
           spellCheck={false}
           onChange={(event) => onChange(event.target.value)}
+          onBlur={() => {
+            setIsEditing(false);
+            onTokenLeave();
+          }}
+          onFocus={() => setIsEditing(true)}
           onPointerLeave={onTokenLeave}
-          onPointerMove={handlePointerMove}
           onScroll={handleScroll}
-          placeholder={side === 'left' ? '输入中文...' : 'Type English...'}
+          placeholder={editorPlaceholders[side]}
         />
-        <div className="textMirror" ref={mirrorRef} aria-hidden="true">
-          {tokenData.tokens.map((token) => {
-            const active = isTokenActive(side, token, tokenData, peerTokenData, activeToken);
+        <div
+          className="textMirror"
+          ref={displayRef}
+          aria-hidden="true"
+          onDoubleClick={beginEditing}
+          onPointerDown={beginEditing}
+          onPointerLeave={onTokenLeave}
+          onScroll={handleDisplayScroll}
+        >
+          {value ? tokenData.tokens.map((token) => {
+            const highlight = getTokenHighlight(side, token, tokenData, peerTokenData, activeToken);
+            const className = [
+              'mirrorToken',
+              token.isWord ? 'word' : '',
+              highlight === 'word' ? 'active' : '',
+              highlight === 'segment' ? 'segmentActive' : '',
+            ].filter(Boolean).join(' ');
             return (
               <span
-                className={active ? 'mirrorToken word active' : token.isWord ? 'mirrorToken word' : 'mirrorToken'}
+                className={className}
                 data-highlight-key={token.isWord ? highlightKeyForToken(token) : ''}
                 data-normalized={token.normalized}
                 data-segment-id={token.segmentId}
@@ -693,23 +1025,17 @@ function EditorPane({
                 data-word={token.isWord ? 'true' : 'false'}
                 data-word-index={token.wordIndex}
                 key={token.key}
-                onMouseEnter={() => {
-                  if (token.isWord) {
-                    onTokenEnter({
-                      side,
-                      segmentId: token.segmentId,
-                      wordIndex: token.wordIndex,
-                      normalized: token.normalized,
-                    });
-                  }
-                }}
-                onMouseLeave={onTokenLeave}
+                onPointerEnter={() => handleTokenEnter(token)}
+                onPointerMove={() => handleTokenEnter(token)}
               >
                 {token.text}
               </span>
             );
-          })}
+          }) : (
+            <span className="displayPlaceholder">{editorPlaceholders[side]}</span>
+          )}
         </div>
+        <ProviderBadge badge={sourceBadge} side={side} />
       </div>
     </article>
   );
@@ -717,6 +1043,64 @@ function EditorPane({
 
 function postToHost(type: string, payload: unknown) {
   window.chrome?.webview?.postMessage({ type, payload });
+}
+
+function normalizeTranslationMode(mode?: string): TranslationMode {
+  return mode === 'online' || mode === 'offline' ? mode : 'auto';
+}
+
+function normalizeOnlineProvider(provider?: string): OnlineProvider {
+  return provider === 'google' || provider === 'microsoft' ? provider : 'baidu';
+}
+
+function normalizeProviderConfiguration(configuration?: Partial<ProviderConfiguration>): ProviderConfiguration {
+  return {
+    baiduConfigured: Boolean(configuration?.baiduConfigured),
+    googleConfigured: Boolean(configuration?.googleConfigured),
+    microsoftConfigured: configuration?.microsoftConfigured !== false,
+  };
+}
+
+function badgeFromProvider(provider?: TranslationProvider | null): SourceBadge {
+  if (!provider) {
+    return { label: 'Argos 离线', providerId: 'argos', state: 'provider' };
+  }
+
+  const label = provider.fallbackUsed
+    ? 'Argos 离线 · 在线失败回退'
+    : provider.label || provider.id;
+  return {
+    label,
+    providerId: provider.id || 'unknown',
+    state: 'provider',
+    fallback: Boolean(provider.fallbackUsed),
+  };
+}
+
+function providerStatusText(provider?: TranslationProvider | null) {
+  if (!provider) {
+    return 'Synced';
+  }
+
+  return provider.fallbackUsed
+    ? 'Synced with offline fallback'
+    : `Synced via ${provider.label}`;
+}
+
+function providerLabel(provider: OnlineProvider) {
+  return provider === 'google' ? 'Google 网页' : provider === 'microsoft' ? 'Microsoft 网页' : '百度';
+}
+
+function detectTextLanguage(text: string): 'zh' | 'en' | null {
+  if (/[\u3400-\u9fff]/.test(text)) {
+    return 'zh';
+  }
+
+  if (/[A-Za-z]/.test(text)) {
+    return 'en';
+  }
+
+  return null;
 }
 
 function isInteractiveTarget(target: EventTarget) {
@@ -893,22 +1277,31 @@ function tokenizeText(text: string, language: string): Array<{ text: string; isW
   }));
 }
 
-function isTokenActive(
+function getTokenHighlight(
   side: Side,
   token: TextToken,
   tokenData: TokenSideData,
   peerTokenData: TokenSideData,
   activeToken: ActiveToken | null,
-) {
+): TokenHighlight {
   if (!activeToken || !token.isWord || token.segmentId !== activeToken.segmentId) {
-    return false;
+    return 'none';
   }
 
   if (side === activeToken.side) {
-    return token.wordIndex === activeToken.wordIndex;
+    return token.wordIndex === activeToken.wordIndex ? 'word' : 'none';
   }
 
-  return token.wordIndex === mapPeerWordIndex(activeToken, peerTokenData, tokenData);
+  const exactMatches = tokenData.normalizedIndex.get(activeToken.segmentId)?.get(activeToken.normalized);
+  if (exactMatches?.includes(token.wordIndex)) {
+    return 'word';
+  }
+
+  if (hasReliablePeerWordMapping(activeToken, peerTokenData, tokenData)) {
+    return token.wordIndex === mapPeerWordIndex(activeToken, peerTokenData, tokenData) ? 'word' : 'none';
+  }
+
+  return 'segment';
 }
 
 function highlightKeyForToken(token: TextToken) {
@@ -929,6 +1322,12 @@ function mapPeerWordIndex(activeToken: ActiveToken, sourceData: TokenSideData, t
 
   const ratio = sourceCount <= 1 ? 0 : activeToken.wordIndex / (sourceCount - 1);
   return Math.max(0, Math.min(targetCount - 1, Math.round(ratio * (targetCount - 1))));
+}
+
+function hasReliablePeerWordMapping(activeToken: ActiveToken, sourceData: TokenSideData, targetData: TokenSideData) {
+  const sourceCount = sourceData.wordCounts.get(activeToken.segmentId) ?? 0;
+  const targetCount = targetData.wordCounts.get(activeToken.segmentId) ?? 0;
+  return sourceCount > 0 && sourceCount === targetCount && activeToken.wordIndex < targetCount;
 }
 
 function normalizeToken(text: string) {

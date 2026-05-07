@@ -6,7 +6,21 @@ public sealed record LanguagePair(string SourceLang, string TargetLang);
 
 public sealed record SegmentDto(string Id, string Text);
 
-public sealed record TranslationResponse(IReadOnlyList<SegmentDto> Segments);
+public sealed record TranslationProviderMetadata(
+    string Id,
+    string Label,
+    string Kind,
+    bool FallbackUsed,
+    string? FallbackReason);
+
+public sealed record TranslationResponse(
+    IReadOnlyList<SegmentDto> Segments,
+    TranslationProviderMetadata? Provider);
+
+public sealed record ProviderTestResult(
+    bool Ok,
+    TranslationProviderMetadata? Provider,
+    string? Sample);
 
 public sealed record LanguageState(
     IReadOnlyList<LanguageDescriptor> Languages,

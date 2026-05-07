@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import html
 import os
+import re
+import time
 import sys
 import tempfile
 import traceback
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -24,6 +30,8 @@ SUPPORTED_LANGUAGES = {
     "zh": "Chinese",
     "en": "English",
 }
+MICROSOFT_TRANSLATOR_PAGE = "https://www.bing.com/translator"
+MICROSOFT_TRANSLATE_URL = "https://www.bing.com/ttranslatev3"
 
 os.environ.setdefault("ARGOS_PACKAGES_DIR", str(MODELS_DIR))
 os.environ.setdefault("ARGOS_DEVICE_TYPE", "cpu")
@@ -36,6 +44,7 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 DEPENDENCY_ERROR: str | None = None
+MICROSOFT_WEB_STATE: dict[str, Any] | None = None
 
 try:
     from argostranslate import package, translate
@@ -95,8 +104,9 @@ def dispatch(command: str | None, payload: dict[str, Any]) -> Any:
             pairs = payload.get("pairs") or []
             return install_models(pairs)
         case "translateSegments":
-            require_dependencies()
             return translate_segments(payload)
+        case "testProvider":
+            return test_provider(payload)
         case "shutdown":
             return {"ok": True}
         case _:
@@ -166,10 +176,61 @@ def translate_segments(payload: dict[str, Any]) -> dict[str, Any]:
     source_lang = payload.get("sourceLang")
     target_lang = payload.get("targetLang")
     segments = payload.get("segments") or []
+    mode = normalize_translation_mode(payload.get("translationMode"))
+    online_provider = normalize_online_provider(payload.get("onlineProvider"))
+    provider_configs = payload.get("providerConfigs") or {}
 
     if not source_lang or not target_lang:
         raise SidecarError("invalid_request", "sourceLang and targetLang are required.", True)
 
+    if mode != "offline":
+        try:
+            return translate_online_segments(
+                online_provider,
+                source_lang,
+                target_lang,
+                segments,
+                provider_configs.get(online_provider) or {},
+            )
+        except SidecarError as exc:
+            fallback_reason = exc.message
+
+            try:
+                result = translate_argos_segments(source_lang, target_lang, segments)
+                result["provider"] = provider_metadata(
+                    "argos",
+                    fallback_used=True,
+                    fallback_reason=fallback_reason,
+                )
+                return result
+            except SidecarError:
+                raise exc
+
+    return translate_argos_segments(source_lang, target_lang, segments)
+
+
+def test_provider(payload: dict[str, Any]) -> dict[str, Any]:
+    provider = normalize_online_provider(payload.get("onlineProvider") or payload.get("provider"))
+    provider_configs = payload.get("providerConfigs") or {}
+    result = translate_online_segments(
+        provider,
+        "zh",
+        "en",
+        [{"id": "test", "text": "你好"}],
+        provider_configs.get(provider) or {},
+    )
+    translated_text = result["segments"][0]["text"] if result.get("segments") else ""
+    if not translated_text.strip():
+        raise SidecarError("provider_response_invalid", "The provider returned an empty test translation.", True)
+
+    return {
+        "ok": True,
+        "provider": result["provider"],
+        "sample": translated_text,
+    }
+
+
+def translate_argos_segments(source_lang: str, target_lang: str, segments: list[dict[str, Any]]) -> dict[str, Any]:
     pair_code = f"{source_lang}-{target_lang}"
     if pair_code not in installed_pair_codes():
         raise SidecarError(
@@ -196,7 +257,312 @@ def translate_segments(payload: dict[str, Any]) -> dict[str, Any]:
             translated_text = text
         translated_segments.append({"id": segment_id, "text": translated_text})
 
-    return {"segments": translated_segments}
+    return {
+        "segments": translated_segments,
+        "provider": provider_metadata("argos"),
+    }
+
+
+def translate_online_segments(
+    provider: str,
+    source_lang: str,
+    target_lang: str,
+    segments: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    if provider == "google":
+        translated_segments = translate_google_segments(source_lang, target_lang, segments, config)
+    elif provider == "microsoft":
+        translated_segments = translate_microsoft_segments(source_lang, target_lang, segments, config)
+    else:
+        translated_segments = translate_baidu_segments(source_lang, target_lang, segments, config)
+
+    return {
+        "segments": translated_segments,
+        "provider": provider_metadata(provider),
+    }
+
+
+def translate_google_segments(
+    source_lang: str,
+    target_lang: str,
+    segments: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> list[dict[str, str]]:
+    texts = [str(segment.get("text", "")) for segment in segments]
+    translated_texts = [""] * len(texts)
+    non_empty = [(index, text) for index, text in enumerate(texts) if text.strip()]
+    for index, text in non_empty:
+        params = urllib.parse.urlencode(
+            {
+                "client": "gtx",
+                "sl": source_lang,
+                "tl": target_lang,
+                "dt": "t",
+                "q": text,
+            }
+        )
+        response = get_json(
+            f"https://translate.googleapis.com/translate_a/single?{params}",
+            "google",
+        )
+        translated_texts[index] = parse_google_web_translation(response)
+
+    return [
+        {"id": str(segment.get("id", "")), "text": translated_texts[index] if text.strip() else text}
+        for index, (segment, text) in enumerate(zip(segments, texts))
+    ]
+
+
+def parse_google_web_translation(response: Any) -> str:
+    if not isinstance(response, list) or not response:
+        raise SidecarError("provider_response_invalid", "Google web returned an invalid translation response.", True)
+
+    sentence_parts = response[0]
+    if not isinstance(sentence_parts, list):
+        raise SidecarError("provider_response_invalid", "Google web returned an invalid translation response.", True)
+
+    translated = "".join(
+        str(part[0])
+        for part in sentence_parts
+        if isinstance(part, list) and part and part[0] is not None
+    )
+    translated = html.unescape(translated).strip()
+    if not translated:
+        raise SidecarError("provider_response_invalid", "Google web returned an empty translation response.", True)
+
+    return translated
+
+
+def translate_microsoft_segments(
+    source_lang: str,
+    target_lang: str,
+    segments: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> list[dict[str, str]]:
+    texts = [str(segment.get("text", "")) for segment in segments]
+    translated_texts = [""] * len(texts)
+    non_empty = [(index, text) for index, text in enumerate(texts) if text.strip()]
+    for index, text in non_empty:
+        translated_texts[index] = request_microsoft_web_translation(source_lang, target_lang, text, refresh=False)
+
+    return [
+        {"id": str(segment.get("id", "")), "text": translated_texts[index] if text.strip() else text}
+        for index, (segment, text) in enumerate(zip(segments, texts))
+    ]
+
+
+def request_microsoft_web_translation(source_lang: str, target_lang: str, text: str, *, refresh: bool) -> str:
+    try:
+        state = get_microsoft_web_state(refresh=refresh)
+        body = urllib.parse.urlencode(
+            {
+                "fromLang": microsoft_language_code(source_lang),
+                "to": microsoft_language_code(target_lang),
+                "text": text,
+                "token": state["token"],
+                "key": str(state["key"]),
+            }
+        ).encode("utf-8")
+        url = f"{MICROSOFT_TRANSLATE_URL}?isVertical=1&IG={urllib.parse.quote(str(state['ig']))}&IID=translator.5028.1"
+        response = post_form(url, body, "microsoft")
+        translated = parse_microsoft_web_translation(response)
+        if not translated:
+            raise SidecarError("provider_response_invalid", "Microsoft web returned an empty translation response.", True)
+        return translated
+    except SidecarError as exc:
+        if not refresh and exc.code in {"provider_request_failed", "provider_response_invalid"}:
+            return request_microsoft_web_translation(source_lang, target_lang, text, refresh=True)
+        raise
+
+
+def get_microsoft_web_state(*, refresh: bool = False) -> dict[str, Any]:
+    global MICROSOFT_WEB_STATE
+    now = time.time()
+    if not refresh and MICROSOFT_WEB_STATE and MICROSOFT_WEB_STATE.get("expiresAt", 0) > now:
+        return MICROSOFT_WEB_STATE
+
+    request = urllib.request.Request(
+        MICROSOFT_TRANSLATOR_PAGE,
+        headers={"User-Agent": "Mozilla/5.0 TranslateBall/0.1"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            page = response.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as exc:
+        raise SidecarError("provider_request_failed", f"microsoft returned HTTP {exc.code}.", True) from exc
+    except urllib.error.URLError as exc:
+        raise SidecarError("provider_request_failed", f"microsoft request failed: {exc.reason}", True) from exc
+
+    state = parse_microsoft_web_state(page)
+    interval_ms = int(state.get("intervalMs") or 3600000)
+    state["expiresAt"] = now + max(60, (interval_ms / 1000) - 30)
+    MICROSOFT_WEB_STATE = state
+    return state
+
+
+def parse_microsoft_web_state(page: str) -> dict[str, Any]:
+    ig_match = re.search(r'IG:"([^"]+)"', page)
+    token_match = re.search(r"params_AbusePreventionHelper\s*=\s*\[\s*([0-9]+)\s*,\s*\"([^\"]+)\"\s*,\s*([0-9]+)", page)
+    if not ig_match or not token_match:
+        raise SidecarError("provider_response_invalid", "Microsoft web token could not be found.", True)
+
+    return {
+        "ig": ig_match.group(1),
+        "key": token_match.group(1),
+        "token": token_match.group(2),
+        "intervalMs": int(token_match.group(3)),
+    }
+
+
+def parse_microsoft_web_translation(response: Any) -> str:
+    if isinstance(response, list) and response:
+        first = response[0]
+        if isinstance(first, dict):
+            text = first.get("translations", [{}])[0].get("text") if isinstance(first.get("translations"), list) else None
+            if text is None:
+                text = first.get("text")
+            return html.unescape(str(text or "")).strip()
+    if isinstance(response, dict):
+        translations = response.get("translations")
+        if isinstance(translations, list) and translations:
+            return html.unescape(str(translations[0].get("text") or "")).strip()
+        return html.unescape(str(response.get("text") or "")).strip()
+
+    raise SidecarError("provider_response_invalid", "Microsoft web returned an invalid translation response.", True)
+
+
+def microsoft_language_code(language: str) -> str:
+    return "zh-Hans" if language == "zh" else "en"
+
+
+def translate_baidu_segments(
+    source_lang: str,
+    target_lang: str,
+    segments: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> list[dict[str, str]]:
+    app_id = str(config.get("appId") or "").strip()
+    secret = str(config.get("secret") or "").strip()
+    if not app_id or not secret:
+        raise SidecarError("provider_not_configured", "Baidu translation is not configured.", True)
+
+    translated_segments: list[dict[str, str]] = []
+    for segment in segments:
+        segment_id = str(segment.get("id", ""))
+        text = str(segment.get("text", ""))
+        if not text.strip():
+            translated_segments.append({"id": segment_id, "text": text})
+            continue
+
+        salt = str(int(time.time() * 1000))
+        sign = hashlib.md5(f"{app_id}{text}{salt}{secret}".encode("utf-8")).hexdigest()
+        body = urllib.parse.urlencode(
+            {
+                "q": text,
+                "from": source_lang,
+                "to": target_lang,
+                "appid": app_id,
+                "salt": salt,
+                "sign": sign,
+            }
+        ).encode("utf-8")
+        response = post_form("https://fanyi-api.baidu.com/api/trans/vip/translate", body, "baidu")
+        if "error_code" in response:
+            message = response.get("error_msg") or f"Baidu translation failed: {response.get('error_code')}"
+            raise SidecarError("provider_request_failed", str(message), True)
+
+        results = response.get("trans_result") or []
+        if not results:
+            raise SidecarError("provider_response_invalid", "Baidu returned an empty translation response.", True)
+        translated_segments.append({"id": segment_id, "text": str(results[0].get("dst", ""))})
+
+    return translated_segments
+
+
+def post_json(url: str, payload: dict[str, Any], provider: str) -> dict[str, Any]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "TranslateBall/0.1",
+        },
+        method="POST",
+    )
+    return read_json_response(request, provider)
+
+
+def post_form(url: str, body: bytes, provider: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+            "User-Agent": "TranslateBall/0.1",
+        },
+        method="POST",
+    )
+    return read_json_response(request, provider)
+
+
+def get_json(url: str, provider: str) -> Any:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "TranslateBall/0.1",
+        },
+        method="GET",
+    )
+    return read_json_response(request, provider)
+
+
+def read_json_response(request: urllib.request.Request, provider: str) -> Any:
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = response.read()
+    except urllib.error.HTTPError as exc:
+        raise SidecarError("provider_request_failed", f"{provider} returned HTTP {exc.code}.", True) from exc
+    except urllib.error.URLError as exc:
+        raise SidecarError("provider_request_failed", f"{provider} request failed: {exc.reason}", True) from exc
+
+    try:
+        return json.loads(data.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SidecarError("provider_response_invalid", f"{provider} returned invalid JSON.", True) from exc
+
+
+def provider_metadata(
+    provider: str,
+    *,
+    fallback_used: bool = False,
+    fallback_reason: str | None = None,
+) -> dict[str, Any]:
+    labels = {
+        "argos": "Argos 离线",
+        "baidu": "百度在线",
+        "google": "Google 网页",
+        "microsoft": "Microsoft 网页",
+    }
+    return {
+        "id": provider,
+        "label": labels.get(provider, provider),
+        "kind": "offline" if provider == "argos" else "online",
+        "fallbackUsed": fallback_used,
+        "fallbackReason": fallback_reason,
+    }
+
+
+def normalize_translation_mode(mode: Any) -> str:
+    value = str(mode or "auto").lower()
+    return value if value in {"auto", "online", "offline"} else "auto"
+
+
+def normalize_online_provider(provider: Any) -> str:
+    value = str(provider or "baidu").lower()
+    return value if value in {"baidu", "google", "microsoft"} else "baidu"
 
 
 def fetch_package_index() -> list[dict[str, Any]]:

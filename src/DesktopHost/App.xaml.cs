@@ -53,6 +53,7 @@ public partial class App : System.Windows.Application
         MainWindow = _ballWindow;
         ApplyWindowSettings();
         _ballWindow.Show();
+        _ballWindow.KeepAboveOtherWindows();
 
         if (_selfTestMode)
         {
@@ -109,10 +110,12 @@ public partial class App : System.Windows.Application
         if (_panelWindow.IsVisible && !forceVisible)
         {
             _panelWindow.Hide();
+            _ballWindow.KeepAboveOtherWindows();
             return;
         }
 
         _panelWindow.ShowNear(_ballWindow);
+        _ballWindow.KeepAboveOtherWindows();
         _ballWindow.SetPanelOpen(true);
     }
 
@@ -137,6 +140,7 @@ public partial class App : System.Windows.Application
         var preset = AppSettingsService.GetWindowSizePreset(_settingsService.Current.SizePreset);
         _panelWindow?.ApplySettings();
         _ballWindow?.ApplyBallSize(preset.BallSize);
+        _ballWindow?.KeepAboveOtherWindows();
     }
 
     private static Icon LoadApplicationIcon()
@@ -211,6 +215,8 @@ public partial class App : System.Windows.Application
 
         _isShuttingDown = true;
         _trayIcon?.Dispose();
+        _panelWindow?.AllowClose();
+        _ballWindow?.AllowClose();
         _panelWindow?.Close();
         _ballWindow?.Close();
         Shutdown(exitCode);

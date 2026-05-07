@@ -1,4 +1,5 @@
 using System.Windows;
+using System.ComponentModel;
 using System.Windows.Input;
 using System.Windows.Media;
 using DesktopHost.Services;
@@ -7,6 +8,8 @@ namespace DesktopHost;
 
 public partial class MainWindow : Window
 {
+    private bool _allowClose;
+
     public event EventHandler? TogglePanelRequested;
 
     public MainWindow()
@@ -16,8 +19,33 @@ public partial class MainWindow : Window
         {
             WindowRegionHelper.ApplyEllipseRegion(this);
             PositionInitialWindow();
+            KeepAboveOtherWindows();
+        };
+        SourceInitialized += (_, _) =>
+        {
+            WindowSwitcherVisibilityHelper.HideFromSwitcher(this);
+            KeepAboveOtherWindows();
         };
         SizeChanged += (_, _) => WindowRegionHelper.ApplyEllipseRegion(this);
+    }
+
+    public void AllowClose()
+    {
+        _allowClose = true;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Show();
+            WindowSwitcherVisibilityHelper.HideFromSwitcher(this);
+            KeepAboveOtherWindows();
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     public void SetPanelOpen(bool isOpen)
@@ -39,6 +67,17 @@ public partial class MainWindow : Window
         WindowRegionHelper.ApplyEllipseRegion(this);
 
         SnapToEdge();
+        KeepAboveOtherWindows();
+    }
+
+    public void KeepAboveOtherWindows()
+    {
+        WindowZOrderHelper.KeepTopmost(this);
+    }
+
+    public bool IsActuallyTopmost()
+    {
+        return WindowZOrderHelper.IsTopmost(this);
     }
 
     private void HandleSurfaceMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
