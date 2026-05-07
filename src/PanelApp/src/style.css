@@ -69,8 +69,9 @@ button {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 172px;
+  justify-content: center;
+  width: 31px;
+  flex: 0 0 31px;
   min-height: 34px;
   pointer-events: none;
 }
@@ -86,14 +87,6 @@ button {
   box-shadow: 0 14px 28px rgba(16, 93, 104, 0.22);
 }
 
-.brand strong {
-  display: block;
-  font-family: "Bahnschrift", "Segoe UI", sans-serif;
-  font-size: 15px;
-  letter-spacing: 0;
-}
-
-.brand span,
 .paneHeader span,
 .modelBanner span {
   display: block;
@@ -106,6 +99,7 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   cursor: default;
 }
 
@@ -217,6 +211,25 @@ button {
 
 .statusPulse.busy {
   background: #116a75;
+}
+
+.statusPulse.warning {
+  background: #a74822;
+}
+
+.statusText {
+  max-width: 138px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(20, 48, 54, 0.68);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.statusText.warning {
+  color: #8a3b1f;
+  font-weight: 700;
 }
 
 .runtimeBanner,
@@ -559,17 +572,9 @@ textarea::placeholder {
   gap: 7px;
 }
 
-.shell[data-size="mini"] .brand {
-  min-width: 168px;
-}
-
 .shell[data-size="mini"] .brandMark {
   width: 31px;
   height: 31px;
-}
-
-.shell[data-size="mini"] .brand strong {
-  font-size: 15px;
 }
 
 .shell[data-size="mini"] .languageSelect select {
@@ -665,7 +670,7 @@ textarea::placeholder {
   cursor: nwse-resize;
 }
 
-@media (max-width: 660px) {
+@media (max-width: 760px) {
   .shell {
     padding: 10px 11px 12px;
   }
@@ -676,19 +681,19 @@ textarea::placeholder {
     gap: 7px;
   }
 
-  .brand {
-    min-width: 128px;
-  }
-
-  .brand span,
   .paneHeader span {
     display: none;
+  }
+
+  .statusText {
+    max-width: 112px;
   }
 
   .toolbar {
     gap: 5px;
     flex-wrap: wrap;
     justify-content: flex-end;
+    max-width: calc(100vw - 64px);
   }
 
   .languageSelect select {
@@ -711,6 +716,17 @@ textarea::placeholder {
   }
 }
 
+@media (max-width: 640px) {
+  .topbar {
+    align-items: flex-start;
+  }
+
+  .toolbar {
+    width: 100%;
+    max-width: none;
+  }
+}
+
 @media (max-width: 520px) {
   .shell {
     padding: 8px 10px 10px;
@@ -720,14 +736,6 @@ textarea::placeholder {
   .topbar {
     min-height: 0;
     align-items: flex-start;
-  }
-
-  .brand {
-    min-height: 28px;
-  }
-
-  .brand strong {
-    font-size: 13px;
   }
 
   .brandMark {
@@ -752,6 +760,11 @@ textarea::placeholder {
     min-width: 31px;
     padding: 0 4px;
     font-size: 11px;
+  }
+
+  .statusText {
+    max-width: 92px;
+    font-size: 10px;
   }
 
   .iconButton,
@@ -816,22 +829,18 @@ textarea::placeholder {
     gap: 4px;
   }
 
-  .brand {
-    min-width: 96px;
-  }
-
   .brandMark {
     width: 26px;
     height: 26px;
     border-radius: 8px;
   }
 
-  .brand strong {
-    font-size: 12px;
-  }
-
   .toolbar {
     gap: 3px;
+  }
+
+  .statusText {
+    max-width: 76px;
   }
 
   .languageSelect select {

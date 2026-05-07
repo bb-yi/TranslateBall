@@ -21,9 +21,7 @@ public sealed class AppPaths
 
         var sourceTranslatorDirectory = Path.Combine(repoRoot, "src", "TranslatorSidecar");
         var outputTranslatorDirectory = Path.Combine(baseDirectory, "TranslatorSidecar");
-        var translatorDirectory = File.Exists(Path.Combine(sourceTranslatorDirectory, ".venv", "Scripts", "python.exe"))
-            ? sourceTranslatorDirectory
-            : ResolveFirstExistingPath(outputTranslatorDirectory, sourceTranslatorDirectory);
+        var translatorDirectory = ResolveFirstExistingPath(outputTranslatorDirectory, sourceTranslatorDirectory);
 
         var panelDistDirectory = ResolveFirstExistingPath(
             Path.Combine(baseDirectory, "PanelApp", "dist"),
@@ -32,6 +30,10 @@ public sealed class AppPaths
         var localAppDataDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TranslateBall");
+        var isDevelopmentRun = IsDevelopmentBaseDirectory(baseDirectory, repoRoot);
+        var developmentPythonPath = isDevelopmentRun
+            ? Path.Combine(sourceTranslatorDirectory, ".venv", "Scripts", "python.exe")
+            : Path.Combine(outputTranslatorDirectory, ".venv", "Scripts", "python.exe");
 
         return new AppPaths
         {
@@ -40,8 +42,8 @@ public sealed class AppPaths
             TranslatorSidecarDirectory = translatorDirectory,
             TranslatorScriptPath = Path.Combine(translatorDirectory, "translator_sidecar.py"),
             BundledPythonPath = Path.Combine(translatorDirectory, "runtime", "python", "python.exe"),
-            DevelopmentPythonPath = Path.Combine(translatorDirectory, ".venv", "Scripts", "python.exe"),
-            ModelsDirectory = Path.Combine(baseDirectory, "models"),
+            DevelopmentPythonPath = developmentPythonPath,
+            ModelsDirectory = Path.Combine(localAppDataDirectory, "models"),
             LocalAppDataDirectory = localAppDataDirectory,
             WebViewUserDataDirectory = Path.Combine(localAppDataDirectory, "webview")
         };
@@ -75,5 +77,12 @@ public sealed class AppPaths
         }
 
         return Path.GetFullPath(Path.Combine(startDirectory, "..", "..", "..", "..", ".."));
+    }
+
+    private static bool IsDevelopmentBaseDirectory(string baseDirectory, string repoRoot)
+    {
+        var desktopHostBin = Path.GetFullPath(Path.Combine(repoRoot, "src", "DesktopHost", "bin"));
+        var normalizedBase = Path.GetFullPath(baseDirectory);
+        return normalizedBase.StartsWith(desktopHostBin, StringComparison.OrdinalIgnoreCase);
     }
 }

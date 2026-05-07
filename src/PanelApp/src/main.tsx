@@ -125,6 +125,12 @@ type ActiveToken = {
 
 type TokenHighlight = 'none' | 'word' | 'segment';
 
+type TokenHighlightPlan = {
+  segmentId: string;
+  wordIndexes: Set<number> | null;
+  fallbackSegment: boolean;
+} | null;
+
 declare global {
   interface Window {
     chrome?: {
@@ -151,6 +157,9 @@ const requiredPairs = [
   { sourceLang: 'zh', targetLang: 'en' },
   { sourceLang: 'en', targetLang: 'zh' },
 ];
+
+const panelSessionId = createPanelSessionId();
+const wordSegmenterCache = new Map<string, { segment(input: string): Iterable<{ segment: string; isWordLike?: boolean }> }>();
 
 const inputBadge: SourceBadge = { label: '输入', providerId: 'input', state: 'input' };
 const pendingBadge: SourceBadge = { label: '翻译中', providerId: 'pending', state: 'pending' };
@@ -198,6 +207,7 @@ function App() {
   const revisionRef = useRef(0);
   const latestRequestRef = useRef<{ revision: number; sourceSide: Side; segments: Segment[] } | null>(null);
   const debounceRef = useRef<number | null>(null);
+  const activeTokenRef = useRef<ActiveToken | null>(null);
   const textRefs = {
     left: useRef<HTMLTextAreaElement | null>(null),
     right: useRef<HTMLTextAreaElement | null>(null),
@@ -294,9 +304,19 @@ function App() {
     };
 
     window.chrome?.webview?.addEventListener('message', handler);
-    postToHost('ready', {});
+    postToHost('ready', { panelSessionId });
     return () => window.chrome?.webview?.removeEventListener('message', handler);
   }, []);
+
+  function updateActiveToken(token: ActiveToken | null) {
+    const current = activeTokenRef.current;
+    if (isSameActiveToken(current, token)) {
+      return;
+    }
+
+    activeTokenRef.current = token;
+    setActiveToken(token);
+  }
 
   function applyTranslationResult(sourceSide: Side, translatedSegments: Segment[], provider?: TranslationProvider) {
     const sourceSegments = latestRequestRef.current?.sourceSide === sourceSide
@@ -316,7 +336,7 @@ function App() {
   }
 
   function handleTextChange(side: Side, value: string) {
-    setActiveToken(null);
+    updateActiveToken(null);
     setLastEditedSide(side);
     const detectedLanguage = detectTextLanguage(value);
     const nextSourceLang = detectedLanguage ?? (side === 'left' ? leftLang : rightLang);
@@ -404,6 +424,7 @@ function App() {
       }
 
       postToHost('translate', {
+        panelSessionId,
         revision,
         sourceSide,
         sourceLang,
@@ -460,7 +481,7 @@ function App() {
     setRightSegments(leftSegments);
     setLeftSourceBadge(rightSourceBadge);
     setRightSourceBadge(leftSourceBadge);
-    setActiveToken(null);
+    updateActiveToken(null);
   }
 
   function copy(side: Side) {
@@ -611,6 +632,7 @@ function App() {
     : onlineProvider === 'microsoft'
       ? providerConfiguration.microsoftConfigured
       : providerConfiguration.baiduConfigured;
+  const statusKind = isTranslating ? 'busy' : isProblemStatus(status) ? 'warning' : 'ready';
 
   return (
     <main
@@ -626,17 +648,14 @@ function App() {
         onPointerCancel={handlePanelDragEnd}
       >
         <div className="brand">
-          <div className="brandMark"><Languages size={18} /></div>
-          <div>
-            <strong>TranslateBall</strong>
-            <span>{status}</span>
-          </div>
+          <div className="brandMark" title="TranslateBall"><Languages size={18} /></div>
         </div>
 
         <div className="toolbar">
-          <div className={isTranslating ? 'statusPulse busy' : 'statusPulse'} title={status}>
-            {isTranslating ? <RotateCw className="spin" size={16} /> : <Check size={16} />}
+          <div className={`statusPulse ${statusKind}`} title={status}>
+            {isTranslating ? <RotateCw className="spin" size={16} /> : statusKind === 'warning' ? <X size={16} /> : <Check size={16} />}
           </div>
+          <span className={`statusText ${statusKind}`} title={status}>{status}</span>
           <div className="modeControl" data-no-drag="true" title="Translation mode">
             {(['auto', 'online', 'offline'] as const).map((mode) => (
               <button
@@ -784,8 +803,8 @@ function App() {
           sourceBadge={leftSourceBadge}
           onChange={(value) => handleTextChange('left', value)}
           onCopy={() => copy('left')}
-          onTokenEnter={setActiveToken}
-          onTokenLeave={() => setActiveToken(null)}
+          onTokenEnter={updateActiveToken}
+          onTokenLeave={() => updateActiveToken(null)}
           onScrollSync={() => syncEditorScroll('left')}
         />
 
@@ -803,8 +822,8 @@ function App() {
           sourceBadge={rightSourceBadge}
           onChange={(value) => handleTextChange('right', value)}
           onCopy={() => copy('right')}
-          onTokenEnter={setActiveToken}
-          onTokenLeave={() => setActiveToken(null)}
+          onTokenEnter={updateActiveToken}
+          onTokenLeave={() => updateActiveToken(null)}
           onScrollSync={() => syncEditorScroll('right')}
         />
       </section>
@@ -898,6 +917,10 @@ function EditorPane({
   const [isEditing, setIsEditing] = useState(false);
   const displayRef = useRef<HTMLDivElement | null>(null);
   const localScrollSyncRef = useRef(false);
+  const highlightPlan = useMemo(
+    () => buildTokenHighlightPlan(side, activeToken, tokenData, peerTokenData),
+    [activeToken, peerTokenData, side, tokenData],
+  );
 
   function beginEditing() {
     setIsEditing(true);
@@ -1003,7 +1026,7 @@ function EditorPane({
           onScroll={handleDisplayScroll}
         >
           {value ? tokenData.tokens.map((token) => {
-            const highlight = getTokenHighlight(side, token, tokenData, peerTokenData, activeToken);
+            const highlight = getTokenHighlight(token, highlightPlan);
             const className = [
               'mirrorToken',
               token.isWord ? 'word' : '',
@@ -1231,16 +1254,8 @@ function buildTokenSideData(text: string, language: string, segmentHints: Segmen
 }
 
 function tokenizeText(text: string, language: string): Array<{ text: string; isWord: boolean }> {
-  const segmenterConstructor = (Intl as unknown as { Segmenter?: unknown }).Segmenter;
-  if (typeof segmenterConstructor === 'function') {
-    const segmenter = new (segmenterConstructor as new (
-      locale: string,
-      options: { granularity: 'word' },
-    ) => { segment(input: string): Iterable<{ segment: string; isWordLike?: boolean }> })(
-      language === 'zh' ? 'zh-Hans' : 'en',
-      { granularity: 'word' },
-    );
-
+  const segmenter = getWordSegmenter(language);
+  if (segmenter) {
     return Array.from(segmenter.segment(text)).map((part) => ({
       text: part.segment,
       isWord: Boolean(part.isWordLike ?? normalizeToken(part.segment)),
@@ -1254,31 +1269,81 @@ function tokenizeText(text: string, language: string): Array<{ text: string; isW
   }));
 }
 
-function getTokenHighlight(
+function getWordSegmenter(language: string) {
+  const segmenterConstructor = (Intl as unknown as { Segmenter?: unknown }).Segmenter;
+  if (typeof segmenterConstructor !== 'function') {
+    return null;
+  }
+
+  const locale = language === 'zh' ? 'zh-Hans' : 'en';
+  const cached = wordSegmenterCache.get(locale);
+  if (cached) {
+    return cached;
+  }
+
+  const segmenter = new (segmenterConstructor as new (
+    locale: string,
+    options: { granularity: 'word' },
+  ) => { segment(input: string): Iterable<{ segment: string; isWordLike?: boolean }> })(
+    locale,
+    { granularity: 'word' },
+  );
+  wordSegmenterCache.set(locale, segmenter);
+  return segmenter;
+}
+
+function buildTokenHighlightPlan(
   side: Side,
-  token: TextToken,
+  activeToken: ActiveToken | null,
   tokenData: TokenSideData,
   peerTokenData: TokenSideData,
-  activeToken: ActiveToken | null,
-): TokenHighlight {
-  if (!activeToken || !token.isWord || token.segmentId !== activeToken.segmentId) {
-    return 'none';
+): TokenHighlightPlan {
+  if (!activeToken) {
+    return null;
   }
 
   if (side === activeToken.side) {
-    return token.wordIndex === activeToken.wordIndex ? 'word' : 'none';
+    return {
+      segmentId: activeToken.segmentId,
+      wordIndexes: new Set([activeToken.wordIndex]),
+      fallbackSegment: false,
+    };
   }
 
   const exactMatches = tokenData.normalizedIndex.get(activeToken.segmentId)?.get(activeToken.normalized);
-  if (exactMatches?.includes(token.wordIndex)) {
-    return 'word';
+  if (exactMatches?.length) {
+    return {
+      segmentId: activeToken.segmentId,
+      wordIndexes: new Set(exactMatches),
+      fallbackSegment: false,
+    };
   }
 
   if (hasReliablePeerWordMapping(activeToken, peerTokenData, tokenData)) {
-    return token.wordIndex === mapPeerWordIndex(activeToken, peerTokenData, tokenData) ? 'word' : 'none';
+    return {
+      segmentId: activeToken.segmentId,
+      wordIndexes: new Set([mapPeerWordIndex(activeToken, peerTokenData, tokenData)]),
+      fallbackSegment: false,
+    };
   }
 
-  return 'segment';
+  return {
+    segmentId: activeToken.segmentId,
+    wordIndexes: null,
+    fallbackSegment: true,
+  };
+}
+
+function getTokenHighlight(token: TextToken, plan: TokenHighlightPlan): TokenHighlight {
+  if (!plan || !token.isWord || token.segmentId !== plan.segmentId) {
+    return 'none';
+  }
+
+  if (plan.fallbackSegment) {
+    return 'segment';
+  }
+
+  return plan.wordIndexes?.has(token.wordIndex) ? 'word' : 'none';
 }
 
 function highlightKeyForToken(token: TextToken) {
@@ -1309,6 +1374,26 @@ function hasReliablePeerWordMapping(activeToken: ActiveToken, sourceData: TokenS
 
 function normalizeToken(text: string) {
   return text.trim().toLocaleLowerCase();
+}
+
+function createPanelSessionId() {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function isProblemStatus(value: string) {
+  return /error|failed|missing|not ready|install .*first|needs setup|invalid|unavailable/i.test(value);
+}
+
+function isSameActiveToken(left: ActiveToken | null, right: ActiveToken | null) {
+  return left?.side === right?.side &&
+    left?.segmentId === right?.segmentId &&
+    left?.wordIndex === right?.wordIndex &&
+    left?.normalized === right?.normalized;
 }
 
 function hashText(text: string) {

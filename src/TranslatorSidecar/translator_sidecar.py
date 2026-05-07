@@ -45,6 +45,7 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 DEPENDENCY_ERROR: str | None = None
 MICROSOFT_WEB_STATE: dict[str, Any] | None = None
+INSTALLED_PAIR_CODES_CACHE: list[str] | None = None
 
 try:
     from argostranslate import package, translate
@@ -164,6 +165,7 @@ def install_models(pairs: list[dict[str, str]]) -> dict[str, Any]:
         emit_event("installProgress", {"pair": pair_code, "status": "installing", "progress": 0.96})
         package.install_from_path(model_path)
         translate.get_installed_languages.cache_clear()
+        clear_installed_pair_codes_cache()
         emit_event("installProgress", {"pair": pair_code, "status": "installed", "progress": 1.0})
 
     return {
@@ -651,7 +653,11 @@ def download_with_progress(url: str, destination: Path, pair_code: str) -> None:
 
 
 def installed_pair_codes() -> list[str]:
+    global INSTALLED_PAIR_CODES_CACHE
     require_dependencies()
+    if INSTALLED_PAIR_CODES_CACHE is not None:
+        return INSTALLED_PAIR_CODES_CACHE
+
     pairs: list[str] = []
     for installed_package in package.get_installed_packages():
         if getattr(installed_package, "type", "translate") != "translate":
@@ -660,7 +666,13 @@ def installed_pair_codes() -> list[str]:
         target_lang = getattr(installed_package, "to_code", None)
         if source_lang and target_lang:
             pairs.append(f"{source_lang}-{target_lang}")
-    return sorted(set(pairs))
+    INSTALLED_PAIR_CODES_CACHE = sorted(set(pairs))
+    return INSTALLED_PAIR_CODES_CACHE
+
+
+def clear_installed_pair_codes_cache() -> None:
+    global INSTALLED_PAIR_CODES_CACHE
+    INSTALLED_PAIR_CODES_CACHE = None
 
 
 def normalize_pairs(pairs: list[dict[str, str]]) -> list[tuple[str, str]]:

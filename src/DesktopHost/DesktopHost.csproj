@@ -43,4 +43,14 @@
       SkipUnchangedFiles="true" />
   </Target>
 
+  <Target Name="CopyPanelAppDistToPublish" AfterTargets="Publish" DependsOnTargets="BuildPanelApp">
+    <ItemGroup>
+      <PanelDistFiles Include="..\PanelApp\dist\**\*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(PanelDistFiles)"
+      DestinationFiles="@(PanelDistFiles->'$(PublishDir)PanelApp\dist\%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

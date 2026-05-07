@@ -42,6 +42,7 @@ function InitializeSetup(): Boolean;
 begin
   Result := True;
   if not WebView2RuntimeInstalled() then begin
-    MsgBox('Microsoft Edge WebView2 Runtime is required. Install it from Microsoft before running TranslateBall.', mbInformation, MB_OK);
+    MsgBox('Microsoft Edge WebView2 Runtime is required. Install it from Microsoft before installing TranslateBall.', mbCriticalError, MB_OK);
+    Result := False;
   end;
 end;

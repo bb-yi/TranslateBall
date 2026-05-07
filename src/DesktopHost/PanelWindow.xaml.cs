@@ -22,6 +22,8 @@ public partial class PanelWindow : Window
     private TaskCompletionSource<bool>? _bootstrapCompletion;
     private LanguageState? _lastLanguageState;
     private bool _allowClose;
+    private string _currentPanelSessionId = string.Empty;
+    private int _latestTranslationRevision;
     private const double PanelCornerRadius = 20;
 
     public event EventHandler? SizePresetChanged;
@@ -425,6 +427,7 @@ public partial class PanelWindow : Window
         switch (message.Type)
         {
             case "ready":
+                ResetTranslationRevision(message.Payload);
                 await PublishBootstrapStateAsync();
                 break;
             case "translate":
@@ -554,6 +557,11 @@ public partial class PanelWindow : Window
             return;
         }
 
+        if (!MarkLatestTranslationRevision(request.PanelSessionId, request.Revision))
+        {
+            return;
+        }
+
         try
         {
             var response = await _sidecarClient.TranslateSegmentsAsync(
@@ -563,6 +571,11 @@ public partial class PanelWindow : Window
                 AppSettingsService.NormalizeTranslationMode(request.TranslationMode ?? _settingsService.Current.TranslationMode),
                 AppSettingsService.NormalizeOnlineProvider(request.OnlineProvider ?? _settingsService.Current.OnlineProvider),
                 _settingsService.GetSidecarProviderConfigs());
+
+            if (!IsLatestTranslationRevision(request.PanelSessionId, request.Revision))
+            {
+                return;
+            }
 
             PostMessageToUi(
                 "translationResult",
@@ -576,6 +589,11 @@ public partial class PanelWindow : Window
         }
         catch (SidecarRequestException ex)
         {
+            if (!IsLatestTranslationRevision(request.PanelSessionId, request.Revision))
+            {
+                return;
+            }
+
             PostMessageToUi(
                 "translationError",
                 new
@@ -583,8 +601,66 @@ public partial class PanelWindow : Window
                     request.Revision,
                     request.SourceSide,
                     error = ex.Error
-                });
+            });
         }
+    }
+
+    private void ResetTranslationRevision(JsonElement? payload)
+    {
+        var sessionId = string.Empty;
+        if (payload.HasValue &&
+            payload.Value.TryGetProperty("panelSessionId", out var sessionElement))
+        {
+            sessionId = sessionElement.GetString() ?? string.Empty;
+        }
+
+        Volatile.Write(ref _latestTranslationRevision, 0);
+        Volatile.Write(ref _currentPanelSessionId, sessionId);
+    }
+
+    private bool MarkLatestTranslationRevision(string panelSessionId, int revision)
+    {
+        if (!IsCurrentPanelSession(panelSessionId))
+        {
+            return false;
+        }
+
+        while (true)
+        {
+            if (!IsCurrentPanelSession(panelSessionId))
+            {
+                return false;
+            }
+
+            var current = Volatile.Read(ref _latestTranslationRevision);
+            if (revision < current)
+            {
+                return false;
+            }
+
+            if (revision == current)
+            {
+                return true;
+            }
+
+            if (Interlocked.CompareExchange(ref _latestTranslationRevision, revision, current) == current)
+            {
+                return true;
+            }
+        }
+    }
+
+    private bool IsLatestTranslationRevision(string panelSessionId, int revision)
+    {
+        return IsCurrentPanelSession(panelSessionId) &&
+               revision == Volatile.Read(ref _latestTranslationRevision);
+    }
+
+    private bool IsCurrentPanelSession(string panelSessionId)
+    {
+        var currentSessionId = Volatile.Read(ref _currentPanelSessionId);
+        return !string.IsNullOrEmpty(panelSessionId) &&
+               string.Equals(panelSessionId, currentSessionId, StringComparison.Ordinal);
     }
 
     private async Task HandleInstallModelsAsync(JsonElement payload)
@@ -815,6 +891,7 @@ public partial class PanelWindow : Window
     private sealed record CaretScriptResult(bool Ok, string? Error, string? Value, int SelectionStart);
 
     private sealed record TranslationRequestPayload(
+        string PanelSessionId,
         int Revision,
         string SourceSide,
         string SourceLang,
