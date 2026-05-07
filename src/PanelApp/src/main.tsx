@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Check,
@@ -220,10 +220,6 @@ function App() {
   }, [installedPairs]);
   const editorRows = useMemo(() => estimateEditorRows(leftText, rightText), [leftText, rightText]);
   const editorTargetHeight = Math.max(118, Math.min(360, editorRows * 23 + 32));
-
-  useLayoutEffect(() => {
-    requestAnimationFrame(() => balanceEditorScrollSpace(textRefs.left.current, textRefs.right.current));
-  }, [leftText, rightText, sizePreset]);
 
   useEffect(() => {
     const handler = (event: MessageEvent<UiMessage>) => {
@@ -528,10 +524,9 @@ function App() {
       return;
     }
 
-    balanceEditorScrollSpace(textRefs.left.current, textRefs.right.current);
     const sourceMax = Math.max(0, source.scrollHeight - source.clientHeight);
     const targetMax = Math.max(0, target.scrollHeight - target.clientHeight);
-    const ratio = sourceMax > 0 ? source.scrollTop / sourceMax : 0;
+    const ratio = sourceMax > 0 ? Math.min(1, Math.max(0, source.scrollTop / sourceMax)) : 0;
 
     scrollSyncRef.current = true;
     target.scrollTop = targetMax * ratio;
@@ -1115,24 +1110,6 @@ function estimateEditorRows(leftText: string, rightText: string) {
   };
 
   return Math.max(4, Math.min(14, Math.max(countRows(leftText), countRows(rightText))));
-}
-
-function balanceEditorScrollSpace(left: HTMLTextAreaElement | null, right: HTMLTextAreaElement | null) {
-  if (!left || !right) {
-    return;
-  }
-
-  const leftSurface = left.closest('.editorSurface') as HTMLElement | null;
-  const rightSurface = right.closest('.editorSurface') as HTMLElement | null;
-
-  leftSurface?.style.removeProperty('--scroll-spacer');
-  rightSurface?.style.removeProperty('--scroll-spacer');
-
-  const leftRange = Math.max(0, left.scrollHeight - left.clientHeight);
-  const rightRange = Math.max(0, right.scrollHeight - right.clientHeight);
-  const maxRange = Math.max(leftRange, rightRange);
-  leftSurface?.style.setProperty('--scroll-spacer', `${Math.max(0, maxRange - leftRange)}px`);
-  rightSurface?.style.setProperty('--scroll-spacer', `${Math.max(0, maxRange - rightRange)}px`);
 }
 
 function splitIntoSegments(text: string): Segment[] {
